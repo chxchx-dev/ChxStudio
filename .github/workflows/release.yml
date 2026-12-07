@@ -235,7 +235,7 @@ jobs:
       - name: Build the locked offline Python tools bundle
         shell: pwsh
         run: |
-          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)').Groups[1].Value
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)"').Groups[1].Value
           $bundleId = "$version-$($env:GITHUB_SHA.Substring(0, 12))"
           python packaging/build_required_tools.py --platform windows-x86_64 --bundle-id $bundleId `
             --output dist/required-tools-windows-x86_64 `
@@ -253,14 +253,14 @@ jobs:
         shell: pwsh
         run: |
           $channel = "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}"
-          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)').Groups[1].Value
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)"').Groups[1].Value
           ./scripts/build_windows_msi.ps1 -Channel $channel -Version $version -Commit $env:GITHUB_SHA `
             -RequiredToolsDirectory dist/required-tools-windows-x86_64 -BuildSmokeUpdate
       - name: Test silent MSI install, app launch, major upgrade and uninstall
         shell: pwsh
         run: |
           $channel = "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}"
-          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)').Groups[1].Value
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)"').Groups[1].Value
           ./scripts/test_windows_msi.ps1 -Channel $channel -Version $version -Commit $env:GITHUB_SHA `
             -Installer dist/windows-msi/chxstudio-windows-x86_64.msi `
             -UpdateInstaller dist/windows-msi-smoke-update/chxstudio-windows-x86_64.msi

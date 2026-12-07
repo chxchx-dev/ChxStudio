@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5-dev.5 — instalador MSI experimental
+
+- **Windows:** el MSI usa la parte numérica de la versión que exige Windows Installer y conserva el sufijo `-dev.N` en los metadatos y el marcador de canal.
+- **Actualizaciones:** Studio reconoce los marcadores de instalación del MSI y sigue el canal experimental de `vdev`.
+
 ## 0.7.5-dev.4 — actualización desde Studio
 
 - **Actualizaciones por canal:** Studio reconoce si fue instalado como stable o dev. El canal dev consulta el tag permanente que indica `vdev/Cargo.toml`, muestra esa versión en el diálogo y descarga el instalador desde el tag; stable sigue consultando `latest`.
