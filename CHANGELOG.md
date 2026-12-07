@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5-dev.1 — canal de desarrollo (no estable)
+
+- **Canales separados:** `main` publica estable (`vX.Y.Z`), `dev` integra cambios y `vdev` publica builds experimentales con tags permanentes `dev-X.Y.Z-dev.N`. Los instaladores y el actualizador consultan la versión declarada por `vdev`; ya no se mueve un tag para encontrar el build más reciente.
+- **Actualizador:** compara los sufijos de prerelease como números (`dev.10` es más nuevo que `dev.9`).
+
 ## 0.7.4 — ChxStudio, fusión visual y marca blanca
 
 - **Git en Studio:** fusiona ramas con una revisión antes del commit y resuelve conflictos de texto comparando ambos lados y editando el resultado.

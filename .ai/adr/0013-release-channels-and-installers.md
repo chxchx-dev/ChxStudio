@@ -13,13 +13,15 @@ ni forma de probar los instaladores sin publicar.
 
 ## Decisión
 
-- **Dos canales.** `stable` (tag `vX.Y.Z`; el tag debe coincidir con `pyproject.toml` y no llevar `.dev`)
-  y `dev` (`studio-dev-preview`, reconstruido desde la rama `dev`). Conviven en carpetas distintas
+- **Tres ramas y dos canales de descarga.** `main` publica `stable` con tags `vX.Y.Z`; `dev` integra
+  cambios aprobados; `vdev` publica builds experimentales con versión `X.Y.Z-dev.N` y tag inmutable
+  `dev-X.Y.Z-dev.N`. Cada build experimental incrementa `N`. La versión de `vdev/Cargo.toml` permite
+  a los instaladores resolver el tag sin una referencia móvil. Conviven en carpetas distintas
   (`stable-X.Y.Z`, `dev-<commit12>`; en macOS `ChxStudio[ Dev]-<sufijo>.app`) y con launchers distintos
   (`chxstudio`, `chxstudio-dev`).
-- **Un manifiesto, un generador.** `scripts/release_assets.py` copia los paquetes, escribe
-  `studio-manifest.txt` (esquema 1: canal, tag, commit, versión, `asset.*`, `sha256.*`) y `SHA256SUMS`;
-  el canal dev publica además `studio-preview.txt` para instaladores antiguos. El CI usa solo este script.
+- **Un manifiesto, un generador.** `scripts/release_assets.py` copia los paquetes y escribe
+  `studio-manifest.txt` (esquema 1: canal, tag, commit, versión, `asset.*`, `sha256.*`) y `SHA256SUMS`.
+  Cada release experimental conserva su propio tag y assets; no existe tag móvil. El CI usa solo este script.
 - **Un instalador por familia** (`install.sh` para Linux/macOS, `install.ps1` para Windows), publicados
   como assets del release y accesibles por `releases/latest/download/…`. Opciones comunes: canal,
   versión, `--update`, `--cli-only`, `--uninstall`, `--dry-run`. Verifican el SHA-256 de cada descarga
@@ -33,7 +35,7 @@ ni forma de probar los instaladores sin publicar.
 - **Origen de pruebas.** `CHXSTUDIO_TEST_BASE` redirige las descargas, pero solo a `http://127.0.0.1` o
   `localhost`. El CI (`installer-smoke`) sirve el release preparado desde localhost y ejecuta
   instalar → lanzar `--version` → actualizar → desinstalar en Ubuntu, macOS (ambas arquitecturas) y Windows.
-- **Actualizador de Studio** (Python) sigue el canal de la instalación en curso y reconoce ambos nombres de
+- **Actualizador de Studio** sigue el canal de la instalación en curso y reconoce ambos nombres de
   carpeta; reescribe el launcher y el shim `chxstudio` solo si son de ChxStudio.
 - **Versión única.** `pyproject.toml` manda: CMake la lee y Studio responde `--version` sin abrir ventana.
 - **Firma preparada, desactivada.** `scripts/sign-windows.ps1` (Authenticode) y `scripts/sign-macos.sh`
@@ -42,7 +44,8 @@ ni forma de probar los instaladores sin publicar.
 
 ## Consecuencias
 
-- Publicar una versión estable es empujar un tag `vX.Y.Z` con la versión ya sin `.dev`.
+- Publicar una versión estable es empujar un tag `vX.Y.Z` desde un commit de `main`. Publicar una versión
+  experimental requiere incrementar `X.Y.Z-dev.N` en `vdev`; su release crea el tag permanente correspondiente.
 - El SHA-256 del manifiesto protege contra descargas corruptas, no contra quien controle el release: la firma
   de código es el siguiente paso cuando haya certificados.
 - Los scripts de Windows y los flujos de macOS no se pudieron ejecutar localmente; hasta que pase

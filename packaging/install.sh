@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Instala o actualiza ChxStudio y el comando `chxstudio` en Linux y macOS.
 #
-#   curl -fsSL https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/install.sh | bash
+#   curl -fsSL https://github.com/chxchx-dev/ChxStudio/releases/latest/download/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --dry-run
 #
 # No necesita clonar el repositorio. Descarga solo los paquetes de tu sistema,
@@ -10,9 +10,9 @@
 set -Eeuo pipefail
 
 OWNER="chxchx-dev"
-REPOSITORY="chxchx-tech-lead"
-DEV_TAG="studio-dev-preview"
+REPOSITORY="ChxStudio"
 RELEASES="https://github.com/${OWNER}/${REPOSITORY}/releases"
+REPOSITORY_RAW="https://raw.githubusercontent.com/${OWNER}/${REPOSITORY}"
 MIN_GLIBC="2.35"
 KEEP_VERSIONS=2
 
@@ -24,7 +24,7 @@ usage() {
   cat <<'USAGE'
 Uso: install.sh [opciones]
 
-  --channel stable|dev   stable (por defecto): la última versión estable. dev: el preview de la rama dev.
+  --channel stable|dev   stable (por defecto): la última versión estable. dev: la versión etiquetada de la rama vdev.
   --version X.Y.Z        Instala esa versión estable (no combina con --channel dev).
   --update               Exige una instalación previa y la actualiza.
   --uninstall            Quita ChxStudio, pero conserva uv, Basic Memory y Serena, tus datos y tus proyectos.
@@ -61,7 +61,7 @@ done
 [[ "$CHANNEL" == "stable" || "$CHANNEL" == "dev" ]] || fail "Canal no válido: ${CHANNEL}. Usa stable o dev."
 if [[ -n "$VERSION" ]]; then
   [[ "$CHANNEL" == "stable" ]] || fail "--version solo existe en el canal stable."
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "La versión debe tener la forma X.Y.Z (por ejemplo 0.5.0)."
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "La versión debe tener la forma X.Y.Z (por ejemplo 0.7.4)."
 fi
 [[ "$UNINSTALL" == false || ( "$UPDATE_ONLY" == false && -z "$VERSION" ) ]] \
   || fail "--uninstall no se combina con --update ni --version."
@@ -241,6 +241,7 @@ do_uninstall() {
   for icon in "$DATA_HOME/icons/hicolor/256x256/apps/chxstudio.png" "$DATA_HOME/icons/hicolor/256x256/apps/chxchx-studio.png"; do
     if [[ -f "$icon" && ! -L "$icon" ]] && ! ls "$DATA_HOME"/applications/chxstudio*.desktop "$DATA_HOME"/applications/chxchx-studio*.desktop >/dev/null 2>&1; then
       remove_path "$icon"
+      if [[ "$DRY_RUN" == false ]]; then rm -f "$DATA_HOME/icons/hicolor/icon-theme.cache"; fi
     fi
   done
   if [[ "$DRY_RUN" == false ]]; then
@@ -263,6 +264,7 @@ fi
 
 # ---------- Origen de las descargas -------------------------------------------------------------
 TEST_BASE="${CHXSTUDIO_TEST_BASE:-}"
+DEV_VERSION="${CHXSTUDIO_TEST_DEV_VERSION:-}"
 PROTO="https"
 if [[ -n "$TEST_BASE" ]]; then
   # Gancho para pruebas: solo un servidor local, y nunca para usuarios normales.
@@ -272,7 +274,17 @@ if [[ -n "$TEST_BASE" ]]; then
   BASE="${TEST_BASE%/}"
   warn "Usando una base de pruebas (${BASE}); no es el origen oficial."
 elif [[ "$CHANNEL" == "dev" ]]; then
-  BASE="${RELEASES}/download/${DEV_TAG}"
+  if [[ -n "${CHXSTUDIO_TEST_DEV_VERSION:-}" ]]; then
+    DEV_VERSION="$CHXSTUDIO_TEST_DEV_VERSION"
+  else
+    command -v curl >/dev/null 2>&1 || fail "Falta 'curl' para consultar la versión experimental."
+    DEV_VERSION="$(curl --fail --silent --show-error --location --proto '=https' \
+      "${REPOSITORY_RAW}/vdev/Cargo.toml?t=$(date +%s)" | awk -F'"' '$1 == "version = " { print $2; exit }')" \
+      || fail "No pude consultar la rama vdev. Revisa tu conexión."
+  fi
+  [[ "$DEV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] \
+    || fail "La rama vdev no declara una versión experimental X.Y.Z-dev.N válida."
+  BASE="${RELEASES}/download/dev-${DEV_VERSION}"
 elif [[ -n "$VERSION" ]]; then
   BASE="${RELEASES}/download/v${VERSION}"
 else
@@ -352,12 +364,8 @@ curl_get() { curl --fail --silent --show-error --location --retry 3 --retry-dela
 # ---------- Manifiesto ----------------------------------------------------------------------------
 BUSTER="$(date +%s)"
 MANIFEST="$WORK_DIR/studio-manifest.txt"
-if ! curl_get -H 'Cache-Control: no-cache' "${BASE}/studio-manifest.txt?t=${BUSTER}" -o "$MANIFEST" 2>/dev/null; then
-  # El preview anterior solo publicaba studio-preview.txt.
-  [[ "$CHANNEL" == "dev" ]] \
-    && curl_get -H 'Cache-Control: no-cache' "${BASE}/studio-preview.txt?t=${BUSTER}" -o "$MANIFEST" \
-    || fail "No pude descargar el manifiesto de ${BASE}. ¿Hay conexión, y existe esa versión?"
-fi
+curl_get -H 'Cache-Control: no-cache' "${BASE}/studio-manifest.txt?t=${BUSTER}" -o "$MANIFEST" \
+  || fail "No pude descargar el manifiesto de ${BASE}. ¿Hay conexión, y ya terminó la publicación de esa versión?"
 manifest_value() {
   awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); print; count++ } END { if (count != 1) exit 1 }' "$MANIFEST"
 }
@@ -366,6 +374,7 @@ optional_value() { manifest_value "$1" 2>/dev/null || true; }
 SCHEMA="$(manifest_value schema_version)" || fail "El manifiesto no contiene schema_version válido."
 COMMIT_SHA="$(manifest_value commit)" || fail "El manifiesto no contiene el commit."
 MANIFEST_VERSION="$(manifest_value version)" || fail "El manifiesto no contiene la versión."
+MANIFEST_TAG="$(manifest_value tag)" || fail "El manifiesto no contiene el tag."
 WHEEL_NAME="$(manifest_value asset.agent-adapter-wheel)" || fail "No hay wheel del servicio de agentes."
 WHEEL_SHA="$(manifest_value sha256.agent-adapter-wheel)" || fail "No hay checksum del servicio de agentes."
 MANIFEST_CHANNEL="$(optional_value channel)"
@@ -380,6 +389,13 @@ fi
 if [[ "$CHANNEL" == "stable" ]]; then
   [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "La versión estable ${MANIFEST_VERSION} no tiene la forma X.Y.Z."
   [[ -z "$VERSION" || "$VERSION" == "$MANIFEST_VERSION" ]] || fail "Pediste ${VERSION} pero el release es ${MANIFEST_VERSION}."
+fi
+if [[ "$CHANNEL" == "dev" ]]; then
+  [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ \
+    && "$MANIFEST_TAG" == "dev-${MANIFEST_VERSION}" ]] \
+    || fail "El manifiesto no corresponde a una versión experimental válida."
+  [[ -z "$DEV_VERSION" || "$MANIFEST_VERSION" == "$DEV_VERSION" ]] \
+    || fail "El manifiesto no corresponde a la versión experimental consultada en vdev."
 fi
 PACKAGE_SHA="$(manifest_value "sha256.${PLATFORM}")" || fail "No hay checksum para ${PLATFORM}."
 EXPECTED_PACKAGE="$(manifest_value "asset.${PLATFORM}")" || fail "No hay paquete para ${PLATFORM}."
@@ -644,6 +660,10 @@ if [[ "$OS" == "Linux" ]]; then
     if [[ -f "$ICON_SOURCE" ]]; then
       mkdir -p "$DATA_HOME/icons/hicolor/256x256/apps"
       cp -f "$ICON_SOURCE" "$DATA_HOME/icons/hicolor/256x256/apps/chxstudio.png"
+      # A stale icon-theme.cache makes GTK/Qt ignore icons added after it was built.
+      rm -f "$DATA_HOME/icons/hicolor/icon-theme.cache"
+    else
+      warn "El paquete no incluye el icono; el menú puede mostrar uno genérico."
     fi
     cat > "$DESKTOP" <<DESKTOP_ENTRY
 [Desktop Entry]

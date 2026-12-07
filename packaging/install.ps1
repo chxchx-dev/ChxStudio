@@ -8,12 +8,12 @@ de Windows, comprueba sus SHA-256 contra el manifiesto del release e instala en 
 (%LOCALAPPDATA%\Programs\ChxChxStudio). Basic Memory y Serena viajan en un bundle offline
 del release; al actualizar reemplaza sus versiones anteriores y se conservan al desinstalar.
 
-  & ([scriptblock]::Create((irm https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/install.ps1)))
+  & ([scriptblock]::Create((irm https://github.com/chxchx-dev/ChxStudio/releases/latest/download/install.ps1)))
   & ([scriptblock]::Create((irm .../install.ps1))) -DryRun
   & ([scriptblock]::Create((irm .../install.ps1))) -Channel dev -Update
 
 .PARAMETER Channel
-stable (por defecto): la última versión estable. dev: el preview de la rama dev.
+stable (por defecto): la última versión estable. dev: la versión etiquetada de la rama vdev.
 
 .PARAMETER Version
 Instala esa versión estable (X.Y.Z). No se combina con -Channel dev.
@@ -47,8 +47,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Owner = 'chxchx-dev'
-$Repository = 'chxchx-tech-lead'
-$DevTag = 'studio-dev-preview'
+$Repository = 'ChxStudio'
 $Releases = "https://github.com/$Owner/$Repository/releases"
 $KeepVersions = 2
 
@@ -57,7 +56,7 @@ function Write-Warn([string]$Text) { Write-Warning $Text }
 
 if ($Version -ne '') {
     if ($Channel -ne 'stable') { throw '-Version solo existe en el canal stable.' }
-    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'La versión debe tener la forma X.Y.Z (por ejemplo 0.5.0).' }
+    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'La versión debe tener la forma X.Y.Z (por ejemplo 0.7.4).' }
 }
 if ($CliOnly) {
     throw '-CliOnly ya no existe: el paquete completo trae el comando chxstudio. Instálalo sin esa opción.'
@@ -189,6 +188,7 @@ if ($WindowsArchitecture -notin @('AMD64', 'ARM64')) {
     throw "Este Windows es de 32 bits ('$WindowsArchitecture'): ChxStudio necesita 64 bits."
 }
 $TestBase = $env:CHXSTUDIO_TEST_BASE
+$DevVersion = $env:CHXSTUDIO_TEST_DEV_VERSION
 if ($TestBase) {
     # Gancho para pruebas: solo un servidor local, y nunca para usuarios normales.
     if ($TestBase -notmatch '^http://(127\.0\.0\.1|localhost):[0-9]+(/[A-Za-z0-9._-]*)*$') {
@@ -197,7 +197,18 @@ if ($TestBase) {
     $Base = $TestBase.TrimEnd('/')
     Write-Warn "Usando una base de pruebas ($Base); no es el origen oficial."
 } elseif ($Channel -eq 'dev') {
-    $Base = "$Releases/download/$DevTag"
+    if (-not $DevVersion) {
+        try {
+            $ResolverCacheBuster = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $Cargo = (Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/$Owner/$Repository/vdev/Cargo.toml?t=$ResolverCacheBuster").Content
+        } catch { throw 'No pude consultar la rama vdev. Revisa tu conexión.' }
+        if ($Cargo -notmatch '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+)"\s*$') {
+            throw 'La rama vdev no declara una versión experimental X.Y.Z-dev.N válida.'
+        }
+        $DevVersion = $Matches[1]
+    }
+    if ($DevVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$') { throw 'Versión experimental inválida.' }
+    $Base = "$Releases/download/dev-$DevVersion"
 } elseif ($Version -ne '') {
     $Base = "$Releases/download/v$Version"
 } else {
@@ -213,13 +224,8 @@ New-Item -ItemType Directory -Path $TempRoot | Out-Null
 try {
     $CacheBuster = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $ManifestPath = Join-Path $TempRoot 'studio-manifest.txt'
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri "$Base/studio-manifest.txt?t=$CacheBuster" -OutFile $ManifestPath
-    } catch {
-        # El preview anterior solo publicaba studio-preview.txt.
-        if ($Channel -ne 'dev') { throw "No pude descargar el manifiesto de $Base. ¿Hay conexión, y existe esa versión?" }
-        Invoke-WebRequest -UseBasicParsing -Uri "$Base/studio-preview.txt?t=$CacheBuster" -OutFile $ManifestPath
-    }
+    try { Invoke-WebRequest -UseBasicParsing -Uri "$Base/studio-manifest.txt?t=$CacheBuster" -OutFile $ManifestPath }
+    catch { throw "No pude descargar el manifiesto de $Base. ¿Hay conexión, y ya terminó la publicación de esa versión?" }
     $Manifest = @{}
     foreach ($Line in Get-Content -LiteralPath $ManifestPath) {
         if ($Line -match '^([a-z0-9_.-]+)=(.*)$') {
@@ -230,8 +236,15 @@ try {
     if ($Manifest['schema_version'] -ne '1') { throw 'Versión de manifiesto no compatible.' }
     $Commit = $Manifest['commit']
     $ManifestVersion = $Manifest['version']
+    $ManifestTag = $Manifest['tag']
     if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'El manifiesto contiene un commit inválido.' }
     if ($ManifestVersion -notmatch '^[0-9A-Za-z.+-]+$') { throw 'El manifiesto contiene una versión inválida.' }
+    if ($Channel -eq 'dev') {
+        if ($ManifestVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$' -or $ManifestTag -ne "dev-$ManifestVersion") {
+            throw 'El manifiesto no corresponde a una versión experimental válida.'
+        }
+        if ($DevVersion -and $ManifestVersion -ne $DevVersion) { throw 'El manifiesto no corresponde a la versión experimental consultada en vdev.' }
+    }
     $WheelName = $Manifest['asset.agent-adapter-wheel']
     if ($WheelName -notmatch '^chxchx_agent_adapter-[A-Za-z0-9.+!_-]+-py3-none-any\.whl$') { throw 'El manifiesto apunta a un wheel inesperado.' }
     $Keys = @('sha256.agent-adapter-wheel')

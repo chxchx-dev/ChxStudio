@@ -61,6 +61,15 @@ def test_a_stable_install_sets_up_studio_the_command_and_the_app_menu(box, make_
     assert "quedó instalado" in result.stdout and "desinstalar" in result.stdout
 
 
+def test_a_stale_icon_cache_is_dropped_so_the_new_icon_shows(box, make_release) -> None:
+    cache = box.home / ".local/share/icons/hicolor/icon-theme.cache"
+    cache.parent.mkdir(parents=True)
+    cache.write_text("stale")
+    assert install(box, make_release()).returncode == 0
+    assert not cache.exists()
+    assert (box.home / ".local/share/icons/hicolor/256x256/apps/chxstudio.png").is_file()
+
+
 def test_installing_again_is_safe_and_update_needs_a_previous_install(box, make_release) -> None:
     release = make_release()
     refused = install(box, release, "--update")
@@ -168,14 +177,15 @@ def test_urls_follow_the_channel_and_version(box) -> None:
     def url(*args: str) -> str:
         env = box.env()
         env.pop("CHXSTUDIO_TEST_BASE", None)
+        env["CHXSTUDIO_TEST_DEV_VERSION"] = "0.5.1-dev.1"
         import subprocess
         return subprocess.run(["bash", str(Path(__file__).resolve().parents[2] / "packaging/install.sh"), "--print-urls", *args],
                               env=env, capture_output=True, text=True, timeout=30).stdout.strip()
 
-    releases = "https://github.com/chxchx-dev/chxchx-tech-lead/releases"
+    releases = "https://github.com/chxchx-dev/ChxStudio/releases"
     assert url() == f"{releases}/latest/download/studio-manifest.txt"
     assert url("--version", "0.5.0") == f"{releases}/download/v0.5.0/studio-manifest.txt"
-    assert url("--channel", "dev") == f"{releases}/download/studio-dev-preview/studio-manifest.txt"
+    assert url("--channel", "dev") == f"{releases}/download/dev-0.5.1-dev.1/studio-manifest.txt"
 
 
 @pytest.mark.parametrize(("args", "message"), [

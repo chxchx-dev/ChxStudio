@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chxchx-dev/chxchx-tech-lead/actions/workflows/rust-product.yml"><img alt="Build" src="https://github.com/chxchx-dev/chxchx-tech-lead/actions/workflows/rust-product.yml/badge.svg"></a>
+  <a href="https://github.com/chxchx-dev/ChxStudio/actions/workflows/rust-product.yml"><img alt="Build" src="https://github.com/chxchx-dev/ChxStudio/actions/workflows/rust-product.yml/badge.svg"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-orange?logo=rust">
   <img alt="Plataformas" src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-informational">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-0.6.3-blue">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-0.7.4-blue">
 </p>
 
 <p align="center">
@@ -165,14 +165,14 @@ símbolos y tablas; si la rediriges o usas `NO_COLOR`, sigue siendo el texto pla
 
 ### Windows
 
-La release ofrece un [MSI x64 por usuario](https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/chxstudio-windows-x86_64.msi), sin permisos de administrador. Como alternativa, `install.ps1` descarga el ZIP y verifica cada SHA-256 contra el manifiesto del release. Ambos caminos traen un bundle de Basic Memory y Serena con versiones fijadas; `install.ps1` lo descarga y el MSI lo incluye, así que estas herramientas no se descargan desde PyPI.
+La release ofrece un [MSI x64 por usuario](https://github.com/chxchx-dev/ChxStudio/releases/latest/download/chxstudio-windows-x86_64.msi), sin permisos de administrador. Como alternativa, `install.ps1` descarga el ZIP y verifica cada SHA-256 contra el manifiesto del release. Ambos caminos traen un bundle de Basic Memory y Serena con versiones fijadas; `install.ps1` lo descarga y el MSI lo incluye, así que estas herramientas no se descargan desde PyPI.
 
 El MSI se instala en `%LOCALAPPDATA%\Programs\ChxChxStudio\stable-X.Y.Z`. Incluye los ejecutables Rust, el runtime privado del servicio de agentes, `uv.exe` y el bundle offline de Basic Memory y Serena. Al actualizar, fuerza la reinstalación desde el bundle para reemplazar versiones anteriores; el entorno de herramientas y sus intérpretes quedan en datos de usuario y sobreviven al cambio de versión del MSI. Los shims de sus comandos quedan en PATH. Tanto el MSI como `install.ps1` crean shims para todos los comandos Rust `chxstudio*` incluidos, también los que se añadan en futuras versiones. El workflow añade al manifiesto los paquetes y sus SHA-256 y comprueba el ciclo silencioso de instalar, abrir, actualizar y desinstalar antes de publicarlos. El script de ZIP no modifica una instalación MSI del mismo canal. Por decisión del dueño, los instaladores no llevan firma digital y se destinan al uso personal y conocidos; Windows puede mostrar SmartScreen.
 
 Para seguir instalando con el método actual, usa `-DryRun` antes de modificar el equipo:
 
 ```powershell
-Invoke-WebRequest https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/install.ps1 -OutFile install.ps1
+Invoke-WebRequest https://github.com/chxchx-dev/ChxStudio/releases/latest/download/install.ps1 -OutFile install.ps1
 .\install.ps1 -DryRun
 .\install.ps1
 ```
@@ -186,10 +186,10 @@ El ZIP nativo también se publica en Releases para instalaciones existentes. El 
 
 ### Linux y macOS
 
-Hay instaladores gráficos para Linux x86_64 y macOS (Apple Silicon e Intel), publicados como archivos descargables en [GitHub Releases](https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest). Cada instalador gráfico incluye el bundle de Basic Memory y Serena y compara su SHA-256 con el manifiesto del release. La ventana permite verificar descargas sin instalar antes de continuar.
+Hay instaladores gráficos para Linux x86_64 y macOS (Apple Silicon e Intel), publicados como archivos descargables en [GitHub Releases](https://github.com/chxchx-dev/ChxStudio/releases/latest). Cada instalador gráfico incluye el bundle de Basic Memory y Serena y compara su SHA-256 con el manifiesto del release. La ventana permite verificar descargas sin instalar antes de continuar.
 
-- **macOS:** descarga [Apple Silicon](https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/chxstudio-installer-macos-arm64.dmg) o [Intel](https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/chxstudio-installer-macos-x86_64.dmg), abre el DMG, copia *ChxStudio Installer.app* a Aplicaciones y ejecútalo. La app instala Studio y los comandos en tu usuario. Al no tener certificado Developer ID ni notarización, macOS puede pedir autorizarla la primera vez.
-- **Linux x86_64:** descarga [el instalador gráfico](https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/chxstudio-installer-linux-x86_64.tar.gz), extráelo desde el gestor de archivos y abre `iniciar-instalador.sh`. Si necesita bibliotecas gráficas, pedirá autorización del sistema; el programa y los comandos quedan en tu usuario.
+- **macOS:** descarga [Apple Silicon](https://github.com/chxchx-dev/ChxStudio/releases/latest/download/chxstudio-installer-macos-arm64.dmg) o [Intel](https://github.com/chxchx-dev/ChxStudio/releases/latest/download/chxstudio-installer-macos-x86_64.dmg), abre el DMG, copia *ChxStudio Installer.app* a Aplicaciones y ejecútalo. La app instala Studio y los comandos en tu usuario. Al no tener certificado Developer ID ni notarización, macOS puede pedir autorizarla la primera vez.
+- **Linux x86_64:** descarga [el instalador gráfico](https://github.com/chxchx-dev/ChxStudio/releases/latest/download/chxstudio-installer-linux-x86_64.tar.gz), extráelo desde el gestor de archivos y abre `iniciar-instalador.sh`. Si necesita bibliotecas gráficas, pedirá autorización del sistema; el programa y los comandos quedan en tu usuario.
 - En ambos sistemas puedes seleccionar `stable` o `dev`. Basic Memory y Serena viajan dentro del instalador, con versiones y dependencias fijadas; al actualizar se reemplazan aunque ya existan. La instalación completa todavía necesita conexión para descargar Studio y sus componentes generales. En macOS Intel el instalador trae solo Basic Memory: Serena 2.1.0 exige una dependencia que ya no tiene ruedas para ese equipo.
 
 Cada release fija Basic Memory `1.0.0` con Python 3.12 y Serena `2.1.0` con Python 3.13; también guarda las versiones y hashes de sus dependencias en el bundle de esa plataforma. En el equipo, `tools install --bundle <carpeta>` fuerza la reinstalación desde ese bundle sin consultar PyPI, por lo que una copia anterior no bloquea la actualización.
@@ -199,7 +199,7 @@ Los comandos quedan en `~/.local/bin`. El instalador agrega esa carpeta, sin dup
 El instalador de consola sigue disponible para automatización y `--dry-run`:
 
 ```bash
-curl -fsSL https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/install.sh | bash -s -- --dry-run
+curl -fsSL https://github.com/chxchx-dev/ChxStudio/releases/latest/download/install.sh | bash -s -- --dry-run
 ```
 
 Necesitas [Rust](https://rustup.rs). En Linux, las bibliotecas de ventana:
@@ -230,7 +230,9 @@ cargo run --release --features visual-installer --bin chxstudio-installer
 la descarga de tu plataforma en el navegador. Abre el archivo descargado para actualizar y usa
 **Notas de la versión** para consultar los cambios. El MSI actualiza una instalación MSI del mismo
 canal y conserva los datos del usuario. Si instalaste Windows mediante `install.ps1`, sigue usando
-`install.ps1 -Update`. Los equipos de pruebas pueden bajar el [preview de dev](https://github.com/chxchx-dev/chxchx-tech-lead/releases/tag/studio-dev-preview).
+`install.ps1 -Update`. `dev` integra los cambios en preparación; la rama `vdev` publica versiones
+experimentales con tags permanentes, instalables con `--channel dev`. `main` conserva las versiones
+estables y sus tags `vX.Y.Z`.
 
 ## Seguridad
 

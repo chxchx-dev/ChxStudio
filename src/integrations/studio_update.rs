@@ -68,8 +68,33 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
             (true, false) => true,
             (false, true) => false,
             (true, true) => false,
-            (false, false) => a_pre > b_pre,
+            (false, false) => pre_release_newer(&a_pre, &b_pre),
         },
+    }
+}
+
+/// Orders pre-release suffixes the way semver does: dot-separated fields, numbers compared as
+/// numbers (`dev.10` is newer than `dev.9`) and a numeric field older than a textual one.
+fn pre_release_newer(latest: &str, current: &str) -> bool {
+    let mut a = latest.split('.');
+    let mut b = current.split('.');
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return false,
+            (Some(_), None) => return true,
+            (None, Some(_)) => return false,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order == Ordering::Greater;
+                }
+            }
+        }
     }
 }
 
@@ -78,12 +103,20 @@ pub fn check_with(
     current: &str,
     latest_tag: impl FnOnce() -> Result<String, String>,
 ) -> Result<Info, String> {
+    check_with_releases_url(current, latest_tag, releases_url())
+}
+
+fn check_with_releases_url(
+    current: &str,
+    latest_tag: impl FnOnce() -> Result<String, String>,
+    base_url: String,
+) -> Result<Info, String> {
     let tag = latest_tag()?;
     let latest = tag.trim_start_matches('v').to_owned();
     Ok(Info {
         current: current.to_owned(),
         available: is_newer(&latest, current),
-        url: format!("{}/tag/{tag}", releases_url()),
+        url: format!("{base_url}/tag/{tag}"),
         latest,
     })
 }

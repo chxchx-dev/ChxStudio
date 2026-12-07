@@ -1,17 +1,18 @@
 name: Studio release (Rust)
 
 # Builds the Rust product and visual installers for every supported platform in the layout the installed updater expects
-# (bin/chxstudio-gui, a macOS .app, a Windows zip and MSI, plus the agent-adapter service wheel) and, only when asked,
-# replaces the rolling `studio-dev-preview` release that machines on the `dev` channel read.
-# `dev` replaces the rolling `studio-dev-preview` prerelease; `stable` publishes the release
-# `v<version>` that every installed Studio on the stable channel updates to. Run it by hand:
+# (bin/chxstudio-gui, a macOS .app, a Windows zip and MSI, plus the agent-adapter service wheel) and publishes
+# `vdev` publishes immutable `dev-X.Y.Z-dev.N` prereleases; `main` publishes stable `vX.Y.Z` releases.
+# `dev` remains the integration branch and does not publish installers. Stable updates use GitHub's `latest`;
+# experimental updates resolve the version declared by the `vdev` branch, then download its permanent release.
+# Run it by hand:
 # Actions > this workflow > Run workflow (with `publish` off it only builds and stages).
 on:
-  # Pushing a tag `vX.Y.Z` publishes that stable release (`git tag v0.6.1 && git push origin v0.6.1`).
+  # Pushing a tag `vX.Y.Z` publishes that stable release.
   push:
     tags: ["v*"]
-    # Every push to `dev` refreshes the rolling `studio-dev-preview` for the machines on the dev channel.
-    branches: [dev]
+    # Publish each experimental build from the dedicated vdev branch.
+    branches: [vdev]
   workflow_dispatch:
     inputs:
       channel:
@@ -36,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - name: The tag names this version
         if: ${{ github.ref_type == 'tag' }}
         run: |
@@ -46,10 +48,40 @@ jobs:
           python3 - <<'PY'
           import re, tomllib
           cargo = tomllib.load(open("Cargo.toml", "rb"))["package"]["version"]
-          if "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}" == "stable" and not re.fullmatch(r"\d+\.\d+\.\d+", cargo):
+          channel = "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}"
+          if channel == "stable" and not re.fullmatch(r"\d+\.\d+\.\d+", cargo):
               raise SystemExit(f"Una versión estable debe ser X.Y.Z; Cargo.toml dice {cargo}.")
+          if channel == "dev" and not re.fullmatch(r"\d+\.\d+\.\d+-dev\.\d+", cargo):
+              raise SystemExit(f"Una versión de desarrollo debe ser X.Y.Z-dev.N (súbela en cada cambio que quieras ofrecer); Cargo.toml dice {cargo}.")
           print("Versión del producto:", cargo)
           PY
+      - name: Stable tags must point to main
+        if: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-dev.') }}
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "Las versiones estables solo se publican desde commits que ya están en main."; exit 1;
+          }
+      - name: Dispatches must use the matching release branch
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = stable ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "La publicación estable se prepara desde main."; exit 1
+          fi
+          if [ "$CHANNEL" = dev ] && [ "$GITHUB_REF" != refs/heads/vdev ]; then
+            echo "La publicación experimental se prepara desde vdev."; exit 1
+          fi
+      - name: Experimental version tag must be unused
+        if: ${{ github.ref == 'refs/heads/vdev' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'dev') }}
+        run: |
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          tag="dev-$version"
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "El tag $tag ya existe. Incrementa Cargo.toml antes de publicar otro build experimental."; exit 1
+          fi
 
   remote-client:
     name: Web client (PWA) the node serves
@@ -123,7 +155,8 @@ jobs:
         run: |
           set -euo pipefail
           root=chxstudio-linux
-          mkdir -p "$root/bin"
+          mkdir -p "$root/bin" "$root/share/icons/hicolor/256x256/apps"
+          cp assets/brand/mark-256.png "$root/share/icons/hicolor/256x256/apps/chxstudio.png"
           cp target/release/chxstudio-gui "$root/bin/"
           for binary in target/release/chxstudio target/release/chxstudio-*; do
             [ -x "$binary" ] || continue
@@ -446,11 +479,11 @@ jobs:
         with: { name: agent-adapter-wheel, path: dist/downloads/agent-adapter-wheel }
       - name: Write the manifest and checksums
         run: |
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
           if [ "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}" = "stable" ]; then
-            version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
             channel=stable; tag="v$version"
           else
-            channel=dev; tag=studio-dev-preview
+            channel=dev; tag="dev-$version"
           fi
           python3 packaging/release_assets.py --root . \
             --channel "$channel" --tag "$tag" --commit "$GITHUB_SHA" \
@@ -518,18 +551,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { name: release-assets, path: dist/release }
-      - name: Replace the rolling preview tag
-        if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view studio-dev-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete studio-dev-preview --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/studio-dev-preview" >/dev/null 2>&1; then
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/studio-dev-preview"
-          fi
       - name: Name the stable release
         id: stable
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'stable' }}
@@ -538,22 +562,31 @@ jobs:
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           # The notes of this version: its section of CHANGELOG.md.
           awk -v v="## $version" 'index($0, v)==1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-      - name: Publish the dev preview
+      - name: Prepare experimental release notes
+        id: dev
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: studio-dev-preview
-          target_commitish: ${{ github.sha }}
-          name: ChxStudio · dev preview (Rust)
-          body: |
-            Rolling preview of the Rust product built from commit `${{ github.sha }}`.
-            Only machines on the `dev` channel receive it; the stable channel is untouched.
-            Assets: Linux x86_64, Windows x86_64 (per-user MSI and ZIP), and macOS (Apple Silicon and Intel).
-            Not signed or notarized.
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          files: dist/release/*
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          base=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          {
+            echo "Build experimental \`${version}\` desde el commit \`${GITHUB_SHA}\`. Esta versión es prerelease."
+            echo
+            echo "Cambios desde la última estable (\`${base:-ninguna}\`):"
+            echo
+            if [ -n "$base" ]; then git log --no-merges --pretty='- %s' "$base..$GITHUB_SHA" | head -100; fi
+          } > dev-notes.md
+      - name: Publish the permanent experimental release
+        if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          tag="dev-${version}"
+          gh release create "$tag" dist/release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "ChxStudio dev ${version}" \
+            --notes-file dev-notes.md --prerelease --latest=false
       - name: Publish the stable release
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'stable' }}
         uses: softprops/action-gh-release@v2

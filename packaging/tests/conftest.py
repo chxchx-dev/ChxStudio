@@ -184,7 +184,9 @@ def make_release(tmp_path: Path, server_root):
     def build(*, version: str = "0.5.0", channel: str = "stable", commit: str | None = None, corrupt: bool = False) -> Release:
         commit = commit or ("1" if channel == "stable" else "2") * 20 + version.replace(".", "").ljust(20, "0")[:20]
         commit = commit[:40].ljust(40, "a")
-        tag = "studio-dev-preview" if channel == "dev" else f"v{version}"
+        if channel == "dev" and "-dev." not in version:
+            version = f"{version}-dev.1"
+        tag = f"dev-{version}" if channel == "dev" else f"v{version}"
         label = f"{channel}-{version}-{commit[:6]}"
         root = tmp_path / f"repo-{label}"
         (root / "packaging").mkdir(parents=True)

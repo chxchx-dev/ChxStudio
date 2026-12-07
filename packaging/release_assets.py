@@ -4,12 +4,11 @@
 Used by CI for every channel:
 
 * ``stable``: a ``vX.Y.Z`` tag. The tag must match the version in ``Cargo.toml``.
-* ``dev``:    the rolling ``studio-dev-preview`` from the ``dev`` branch.
+* ``dev``:    the immutable ``dev-X.Y.Z-dev.N`` release from the ``vdev`` branch.
 * ``ci``:     a throw-away staging used by the installer smoke tests.
 
 The manifest (``studio-manifest.txt``) is what the installers trust: it lists each
-package with its SHA-256, the commit, the version and the channel. The dev channel
-also keeps publishing ``studio-preview.txt``, the name older installers read.
+package with its SHA-256, the commit, the version and the channel.
 """
 
 from __future__ import annotations
@@ -27,8 +26,7 @@ from pathlib import Path
 
 MANIFEST_SCHEMA = 1
 MANIFEST_NAME = "studio-manifest.txt"
-LEGACY_MANIFEST_NAME = "studio-preview.txt"
-DEV_TAG = "studio-dev-preview"
+DEV_VERSION = re.compile(r"\d+\.\d+\.\d+-dev\.\d+")
 
 # platform key -> (directory of the downloaded artifact, glob inside it, published name)
 PACKAGES = {
@@ -111,8 +109,11 @@ def stage(
     version = project_version(root)
     if channel == "stable":
         check_tag(tag, version)
-    elif channel == "dev" and tag != DEV_TAG:
-        raise ReleaseError(f"El canal dev usa el tag {DEV_TAG}.")
+    elif channel == "dev":
+        if not DEV_VERSION.fullmatch(version):
+            raise ReleaseError(f"La versión de desarrollo debe tener la forma X.Y.Z-dev.N; Cargo.toml dice {version}.")
+        if tag != f"dev-{version}":
+            raise ReleaseError(f"El tag de desarrollo debe ser dev-{version}.")
 
     output.mkdir(parents=True, exist_ok=True)
     files: dict[str, str] = {}
@@ -145,8 +146,6 @@ def stage(
         checksums.append(f"{digest}  {name}")
     manifest = output / MANIFEST_NAME
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if channel == "dev":
-        shutil.copy2(manifest, output / LEGACY_MANIFEST_NAME)
     (output / "SHA256SUMS").write_text("\n".join(sorted(checksums, key=lambda row: row.split()[1])) + "\n", encoding="utf-8")
     return manifest
 
