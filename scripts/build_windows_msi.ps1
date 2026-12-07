@@ -13,12 +13,18 @@ $ErrorActionPreference = 'Stop'
 $Repository = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $CargoToml = Get-Content -LiteralPath (Join-Path $Repository 'Cargo.toml') -Raw
 if (-not $Version) {
-    $Match = [regex]::Match($CargoToml, '(?m)^version\s*=\s*"(?<version>[0-9]+\.[0-9]+\.[0-9]+)(?:-[^"]+)?"')
+    $Match = [regex]::Match($CargoToml, '(?m)^version\s*=\s*"(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)"')
     if (-not $Match.Success) { throw 'No pude leer la versión de Cargo.toml.' }
     $Version = $Match.Groups['version'].Value
 }
-if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
-    throw "La versión del MSI debe ser X.Y.Z; recibí $Version."
+if ($Channel -eq 'stable') {
+    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "La versión estable del MSI debe ser X.Y.Z; recibí $Version." }
+    $MsiVersion = $Version
+} else {
+    if ($Version -notmatch '^(?<msi>[0-9]+\.[0-9]+\.[0-9]+)-dev\.[0-9]+$') {
+        throw "La versión experimental debe ser X.Y.Z-dev.N; recibí $Version."
+    }
+    $MsiVersion = $Version.Split('-')[0]
 }
 if (-not $Commit) {
     $Commit = (& git -C $Repository rev-parse HEAD).Trim()
@@ -191,7 +197,7 @@ try {
 
     $Wxs = Join-Path $Work 'ChxStudio.wxs'
     & $Python.Source (Join-Path $Repository 'scripts\generate_windows_msi_wxs.py') `
-        --payload $Payload --output $Wxs --project-root $Repository --channel $Channel --version $Version --commit $Commit
+        --payload $Payload --output $Wxs --project-root $Repository --channel $Channel --version $MsiVersion --commit $Commit
     if ($LASTEXITCODE -ne 0) { throw 'Falló la generación de la fuente WiX.' }
 
     $Output = Join-Path $Repository $OutputDirectory
@@ -208,7 +214,7 @@ try {
         -LogPath (Join-Path $Work 'wix-validate.log') -Action 'la validación ICE del MSI principal'
 
     if ($BuildSmokeUpdate) {
-        $UpdateVersion = $Version
+        $UpdateVersion = $MsiVersion
         if ($Channel -eq 'stable') {
             $VersionParts = @($Version.Split('.') | ForEach-Object { [int]$_ })
             if ($VersionParts[2] -ge 65535) { throw 'No puedo crear una versión MSI de actualización de prueba.' }

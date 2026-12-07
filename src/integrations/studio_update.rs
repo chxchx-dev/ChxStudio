@@ -141,15 +141,17 @@ fn check_with_channel(
 fn installed_channel() -> Option<String> {
     let executable = std::env::current_exe().ok()?;
     for directory in executable.ancestors() {
-        let marker = directory.join(".chxchx-install");
-        let Ok(contents) = std::fs::read_to_string(marker) else {
-            continue;
-        };
-        if let Some(channel) = contents
-            .lines()
-            .find_map(|line| line.strip_prefix("channel="))
-        {
-            return Some(channel.to_owned());
+        for marker_name in [".chxchx-install", ".chxchx-msi"] {
+            let marker = directory.join(marker_name);
+            let Ok(contents) = std::fs::read_to_string(marker) else {
+                continue;
+            };
+            if let Some(channel) = contents
+                .lines()
+                .find_map(|line| line.strip_prefix("channel="))
+            {
+                return Some(channel.to_owned());
+            }
         }
     }
     None
