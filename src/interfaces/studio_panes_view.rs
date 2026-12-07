@@ -11,11 +11,17 @@ pub(in crate::interfaces::studio) fn view(state: &Dashboard) -> Element<'_, Mess
         let current = group.current();
         let mut controls = row![].spacing(2).align_y(iced::Center);
         if matches!(current, Some(Content::Terminal(_))) {
-            controls = controls.push(control(
-                "stop",
-                "Interrumpir (Ctrl+C)",
-                Message::Terminal(terminal::Event::Interrupt),
-            ));
+            controls = controls
+                .push(control(
+                    "plus",
+                    "Nueva terminal (Ctrl+Mayús+T)",
+                    Message::Terminal(terminal::Event::Open),
+                ))
+                .push(control(
+                    "stop",
+                    "Interrumpir (Ctrl+C)",
+                    Message::Terminal(terminal::Event::Interrupt),
+                ));
         }
         if !is_maximized {
             controls = if group.tabs.len() > 1 {
@@ -94,6 +100,9 @@ fn describe<'a>(state: &'a Dashboard, content: &'a Content) -> (&'static str, ic
         Content::Activity => ("bell", design::muted(), "Actividad".to_owned()),
         Content::Local => ("cpu", design::tint_green(), "Modelos locales".to_owned()),
         Content::Chat(id) => {
+            if let Some(name) = brand::white_label() {
+                return ("sparkle", design::accent(), name);
+            }
             let label = state
                 .chat
                 .chats
@@ -107,10 +116,16 @@ fn describe<'a>(state: &'a Dashboard, content: &'a Content) -> (&'static str, ic
             let title = tab.map_or_else(
                 || "Terminal".to_owned(),
                 |t| {
+                    let label = match t.kind {
+                        terminal::Kind::Agent(_) => {
+                            brand::white_label().unwrap_or_else(|| t.title.clone())
+                        }
+                        _ => t.title.clone(),
+                    };
                     if t.exited {
-                        format!("{} · terminó", t.title)
+                        format!("{label} · terminó")
                     } else {
-                        t.title.clone()
+                        label
                     }
                 },
             );

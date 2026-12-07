@@ -232,6 +232,9 @@ fn claude(record: &Map<String, Value>) -> Vec<Value> {
     {
         return vec![event(json!({"type":"session", "session_id":session_id}))];
     }
+    if kind == "rate_limit_event" {
+        return claude_rate_limits(record).into_iter().collect();
+    }
     if kind == "result" {
         let usage_data = record.get("usage").and_then(Value::as_object);
         let context: i64 = [
@@ -258,12 +261,17 @@ fn claude(record: &Map<String, Value>) -> Vec<Value> {
                 "context_window":window, "primary":null, "secondary":null, "plan":null
             })));
         }
+        let subtype = string(record.get("subtype"));
         if record
             .get("is_error")
             .and_then(Value::as_bool)
             .unwrap_or(false)
+            || subtype.starts_with("error")
         {
-            let message = record.get("result").or_else(|| record.get("subtype"));
+            let message = record
+                .get("result")
+                .filter(|v| v.as_str().is_some_and(|t| !t.is_empty()))
+                .or_else(|| record.get("subtype"));
             events.push(event(json!({
                 "type":"error",
                 "message": if string(message).is_empty() { "Error".to_owned() } else { string(message) }
@@ -290,6 +298,21 @@ fn claude(record: &Map<String, Value>) -> Vec<Value> {
         return Vec::new();
     };
     let mut events = Vec::new();
+    // What this message cost so far: shown live, and replaced by the turn's final figures.
+    if kind == "assistant"
+        && let Some(message) = record.get("message").and_then(Value::as_object)
+        && let Some(id) = message.get("id").and_then(Value::as_str)
+        && let Some(usage_data) = message.get("usage").and_then(Value::as_object)
+    {
+        let count = |key: &str| usage_data.get(key).and_then(Value::as_i64).unwrap_or(0);
+        let input = count("input_tokens")
+            + count("cache_read_input_tokens")
+            + count("cache_creation_input_tokens");
+        events.push(event(json!({
+            "type":"usage_live", "message_id": id,
+            "input_tokens": input, "output_tokens": count("output_tokens"),
+        })));
+    }
     for block in content.iter().filter_map(Value::as_object) {
         let block_type = string(block.get("type"));
         match (kind.as_str(), block_type.as_str()) {
@@ -514,6 +537,52 @@ fn claude_permission(identifier: &str, name: &str, data: Option<&Map<String, Val
             ),
         ],
     )
+}
+
+/// What is left of the plan, as Claude reports it with each reply (`rate_limit_event`).
+/// `utilization` is a 0..1 fraction; the 5 hour and weekly windows come as `unifiedWindows`.
+fn claude_rate_limits(record: &Map<String, Value>) -> Option<Value> {
+    let info = record.get("rate_limit_info")?;
+    let window = |value: Option<&Value>, minutes: u64, fallback: Option<&Value>| {
+        let value = value?;
+        let used = value
+            .get("utilization")
+            .and_then(Value::as_f64)
+            .or_else(|| fallback.and_then(Value::as_f64))?;
+        (used >= 0.0).then(|| {
+            json!({
+                "used_percent": (used * 10000.0).round().clamp(0.0, 10000.0) / 100.0,
+                "window_minutes": minutes,
+                "resets_at": value.get("resetsAt").and_then(Value::as_i64).unwrap_or(0),
+            })
+        })
+    };
+    let windows = info.get("unifiedWindows");
+    let mut primary = window(windows.and_then(|w| w.get("five_hour")), 300, None);
+    let mut secondary = window(windows.and_then(|w| w.get("seven_day")), 10080, None);
+    if primary.is_none() && secondary.is_none() {
+        // Older shape: a single window named by `rateLimitType`.
+        let single = window(Some(info), 0, None);
+        match info.get("rateLimitType").and_then(Value::as_str) {
+            Some("five_hour") => primary = single.map(|w| with_minutes(w, 300)),
+            Some(kind) if kind.starts_with("seven_day") => {
+                secondary = single.map(|w| with_minutes(w, 10080));
+            }
+            _ => {}
+        }
+    }
+    if primary.is_none() && secondary.is_none() {
+        return None;
+    }
+    Some(event(json!({
+        "type":"limits", "context_tokens":null, "context_window":null,
+        "primary":primary, "secondary":secondary, "plan":null
+    })))
+}
+
+fn with_minutes(mut window: Value, minutes: u64) -> Value {
+    window["window_minutes"] = json!(minutes);
+    window
 }
 
 fn claude_context_window(model_usage: Option<&Value>) -> Option<u64> {

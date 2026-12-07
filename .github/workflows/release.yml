@@ -1,17 +1,18 @@
 name: Studio release (Rust)
 
 # Builds the Rust product and visual installers for every supported platform in the layout the installed updater expects
-# (bin/chxchx-studio, a macOS .app, a Windows zip and MSI, plus the agent-adapter service wheel) and, only when asked,
-# replaces the rolling `studio-dev-preview` release that machines on the `dev` channel read.
-# `dev` replaces the rolling `studio-dev-preview` prerelease; `stable` publishes the release
-# `v<version>` that every installed Studio on the stable channel updates to. Run it by hand:
+# (bin/chxstudio-gui, a macOS .app, a Windows zip and MSI, plus the agent-adapter service wheel) and publishes
+# `vdev` publishes immutable `dev-X.Y.Z-dev.N` prereleases; `main` publishes stable `vX.Y.Z` releases.
+# `dev` remains the integration branch and does not publish installers. Stable updates use GitHub's `latest`;
+# experimental updates resolve the version declared by the `vdev` branch, then download its permanent release.
+# Run it by hand:
 # Actions > this workflow > Run workflow (with `publish` off it only builds and stages).
 on:
-  # Pushing a tag `vX.Y.Z` publishes that stable release (`git tag v0.6.1 && git push origin v0.6.1`).
+  # Pushing a tag `vX.Y.Z` publishes that stable release.
   push:
     tags: ["v*"]
-    # Every push to `dev` refreshes the rolling `studio-dev-preview` for the machines on the dev channel.
-    branches: [dev]
+    # Publish each experimental build from the dedicated vdev branch.
+    branches: [vdev]
   workflow_dispatch:
     inputs:
       channel:
@@ -36,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - name: The tag names this version
         if: ${{ github.ref_type == 'tag' }}
         run: |
@@ -46,10 +48,40 @@ jobs:
           python3 - <<'PY'
           import re, tomllib
           cargo = tomllib.load(open("Cargo.toml", "rb"))["package"]["version"]
-          if "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}" == "stable" and not re.fullmatch(r"\d+\.\d+\.\d+", cargo):
+          channel = "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}"
+          if channel == "stable" and not re.fullmatch(r"\d+\.\d+\.\d+", cargo):
               raise SystemExit(f"Una versión estable debe ser X.Y.Z; Cargo.toml dice {cargo}.")
+          if channel == "dev" and not re.fullmatch(r"\d+\.\d+\.\d+-dev\.\d+", cargo):
+              raise SystemExit(f"Una versión de desarrollo debe ser X.Y.Z-dev.N (súbela en cada cambio que quieras ofrecer); Cargo.toml dice {cargo}.")
           print("Versión del producto:", cargo)
           PY
+      - name: Stable tags must point to main
+        if: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-dev.') }}
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "Las versiones estables solo se publican desde commits que ya están en main."; exit 1;
+          }
+      - name: Dispatches must use the matching release branch
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = stable ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "La publicación estable se prepara desde main."; exit 1
+          fi
+          if [ "$CHANNEL" = dev ] && [ "$GITHUB_REF" != refs/heads/vdev ]; then
+            echo "La publicación experimental se prepara desde vdev."; exit 1
+          fi
+      - name: Experimental version tag must be unused
+        if: ${{ github.ref == 'refs/heads/vdev' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'dev') }}
+        run: |
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          tag="dev-$version"
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "El tag $tag ya existe. Incrementa Cargo.toml antes de publicar otro build experimental."; exit 1
+          fi
 
   remote-client:
     name: Web client (PWA) the node serves
@@ -101,6 +133,10 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev
+      # `tomllib` (it reads the version out of Cargo.toml) needs Python 3.11+: ubuntu-22.04 ships 3.10.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: astral-sh/setup-uv@v5
       - name: Build the locked offline Python tools bundle
         run: |
@@ -109,61 +145,62 @@ jobs:
           python3 packaging/build_required_tools.py \
             --platform linux-x86_64 --bundle-id "$version-${GITHUB_SHA:0:12}" \
             --output dist/required-tools-linux-x86_64 \
-            --archive dist/chxchx-required-tools-linux-x86_64.tar.gz
+            --archive dist/chxstudio-required-tools-linux-x86_64.tar.gz
       - name: Test the Linux installer, managed PATH and future command shims
         run: |
           python3 -m pip install pytest
           python3 -m pytest packaging/tests/test_install_sh.py
       - run: cargo build --locked --release --features visual-installer
-      - name: Package (bin/chxchx-studio inside one folder)
+      - name: Package (bin/chxstudio-gui inside one folder)
         run: |
           set -euo pipefail
-          root=chxchx-studio-linux
-          mkdir -p "$root/bin"
-          cp target/release/chxchx-studio "$root/bin/"
-          for binary in target/release/chxchx target/release/chxchx-*; do
+          root=chxstudio-linux
+          mkdir -p "$root/bin" "$root/share/icons/hicolor/256x256/apps"
+          cp assets/brand/mark-256.png "$root/share/icons/hicolor/256x256/apps/chxstudio.png"
+          cp target/release/chxstudio-gui "$root/bin/"
+          for binary in target/release/chxstudio target/release/chxstudio-*; do
             [ -x "$binary" ] || continue
             case "${binary##*/}" in
-              chxchx-studio|chxchx-installer|chxchx-agent-adapter) continue ;;
+              chxstudio-gui|chxstudio-installer|chxchx-agent-adapter) continue ;;
             esac
             cp "$binary" "$root/bin/"
           done
-          test -x "$root/bin/chxchx-tech"
-          test -x "$root/bin/chxchx"
-          "$root/bin/chxchx-tech" --version
-          "$root/bin/chxchx-tech" node --help | grep -q "Inicia el nodo"
-          tar -czf chxchx-studio-linux-x86_64.tar.gz "$root"
-          installer=chxchx-installer-linux
+          test -x "$root/bin/chxstudio-gui"
+          test -x "$root/bin/chxstudio"
+          "$root/bin/chxstudio" --version
+          "$root/bin/chxstudio" node --help | grep -q "Inicia el nodo"
+          tar -czf chxstudio-linux-x86_64.tar.gz "$root"
+          installer=chxstudio-installer-linux
           mkdir -p "$installer/bin"
-          cp target/release/chxchx-installer "$installer/bin/"
-          cp dist/chxchx-required-tools-linux-x86_64.tar.gz "$installer/"
+          cp target/release/chxstudio-installer "$installer/bin/"
+          cp dist/chxstudio-required-tools-linux-x86_64.tar.gz "$installer/"
           cat > "$installer/iniciar-instalador.sh" <<'SCRIPT'
           #!/usr/bin/env sh
-          exec "$(dirname "$0")/bin/chxchx-installer" "$@"
+          exec "$(dirname "$0")/bin/chxstudio-installer" "$@"
           SCRIPT
           chmod +x "$installer/iniciar-instalador.sh"
           cat > "$installer/LEEME.txt" <<'TEXT'
-          Extrae esta carpeta y abre iniciar-instalador.sh para instalar ChxChx Studio.
+          Extrae esta carpeta y abre iniciar-instalador.sh para instalar ChxStudio.
           Basic Memory y Serena vienen incluidos y se instalan o actualizan sin conexión.
           Studio y el manifiesto de la release sí se descargan al instalar.
           TEXT
-          tar -czf chxchx-installer-linux-x86_64.tar.gz "$installer"
+          tar -czf chxstudio-installer-linux-x86_64.tar.gz "$installer"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-package
-          path: chxchx-studio-linux-x86_64.tar.gz
+          path: chxstudio-linux-x86_64.tar.gz
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: linux-installer-package
-          path: chxchx-installer-linux-x86_64.tar.gz
+          path: chxstudio-installer-linux-x86_64.tar.gz
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: required-tools-linux-x86_64
-          path: dist/chxchx-required-tools-linux-x86_64.tar.gz
+          path: dist/chxstudio-required-tools-linux-x86_64.tar.gz
           if-no-files-found: error
           compression-level: 0
 
@@ -186,6 +223,15 @@ jobs:
         with:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@v5
+      - name: Parse the PowerShell installers and checks
+        shell: pwsh
+        run: |
+          foreach ($file in @('packaging/install.ps1', 'scripts/build_windows_msi.ps1', 'scripts/test_windows_msi.ps1', 'scripts/verify_windows_binaries.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "$($file): $($errors.Message -join '; ')" }
+          }
       - name: Build the locked offline Python tools bundle
         shell: pwsh
         run: |
@@ -193,7 +239,7 @@ jobs:
           $bundleId = "$version-$($env:GITHUB_SHA.Substring(0, 12))"
           python packaging/build_required_tools.py --platform windows-x86_64 --bundle-id $bundleId `
             --output dist/required-tools-windows-x86_64 `
-            --archive dist/chxchx-required-tools-windows-x86_64.zip
+            --archive dist/chxstudio-required-tools-windows-x86_64.zip
       - name: Install WiX Toolset 5.0.2
         shell: pwsh
         run: |
@@ -216,40 +262,40 @@ jobs:
           $channel = "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}"
           $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)').Groups[1].Value
           ./scripts/test_windows_msi.ps1 -Channel $channel -Version $version -Commit $env:GITHUB_SHA `
-            -Installer dist/windows-msi/chxchx-studio-windows-x86_64.msi `
-            -UpdateInstaller dist/windows-msi-smoke-update/chxchx-studio-windows-x86_64.msi
+            -Installer dist/windows-msi/chxstudio-windows-x86_64.msi `
+            -UpdateInstaller dist/windows-msi-smoke-update/chxstudio-windows-x86_64.msi
       - uses: actions/upload-artifact@v4
         with:
           name: windows-msi-package
           path: dist/windows-msi/*.msi
           if-no-files-found: error
           compression-level: 0
-      - name: Package (bin/chxchx-studio.exe inside one folder)
+      - name: Package (bin/chxstudio-gui.exe inside one folder)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = 'chxchx-studio-windows'
+          $root = 'chxstudio-windows'
           New-Item -ItemType Directory -Force "$root/bin" | Out-Null
-          Copy-Item target/release/chxchx-studio.exe "$root/bin/"
-          Get-ChildItem target/release -File -Filter 'chxchx*.exe' |
-            Where-Object { $_.Name -notin @('chxchx-studio.exe', 'chxchx-installer.exe', 'chxchx-agent-adapter.exe') } |
+          Copy-Item target/release/chxstudio-gui.exe "$root/bin/"
+          Get-ChildItem target/release -File -Filter 'chxstudio*.exe' |
+            Where-Object { $_.Name -notin @('chxstudio-gui.exe', 'chxstudio-installer.exe', 'chxchx-agent-adapter.exe') } |
             ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$root/bin/" }
-          foreach ($Name in 'chxchx-tech.exe', 'chxchx.exe') {
+          foreach ($Name in 'chxstudio.exe') {
             if (-not (Test-Path "$root/bin/$Name")) { throw "Falta $Name en el ZIP." }
           }
-          & "$root/bin/chxchx-tech.exe" --version
-          if (-not ((& "$root/bin/chxchx-tech.exe" node --help) -match "Inicia el nodo")) { throw "El ZIP no trae el nodo." }
-          Compress-Archive -Path $root -DestinationPath chxchx-studio-windows-x86_64.zip
+          & "$root/bin/chxstudio.exe" --version
+          if (-not ((& "$root/bin/chxstudio.exe" node --help) -match "Inicia el nodo")) { throw "El ZIP no trae el nodo." }
+          Compress-Archive -Path $root -DestinationPath chxstudio-windows-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows-package
-          path: chxchx-studio-windows-x86_64.zip
+          path: chxstudio-windows-x86_64.zip
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: required-tools-windows-x86_64
-          path: dist/chxchx-required-tools-windows-x86_64.zip
+          path: dist/chxstudio-required-tools-windows-x86_64.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -273,6 +319,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      # `tomllib` (it reads the version out of Cargo.toml) needs Python 3.11+: ubuntu-22.04 ships 3.10.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: astral-sh/setup-uv@v5
       - name: Build the locked offline Python tools bundle
         run: |
@@ -281,7 +331,7 @@ jobs:
           python3 packaging/build_required_tools.py \
             --platform macos-${{ matrix.name }} --bundle-id "$version-${GITHUB_SHA:0:12}" \
             --output "dist/required-tools-macos-${{ matrix.name }}" \
-            --archive "dist/chxchx-required-tools-macos-${{ matrix.name }}.tar.gz"
+            --archive "dist/chxstudio-required-tools-macos-${{ matrix.name }}.tar.gz"
       - name: Build for ${{ matrix.target }}
         run: |
           rustup target add ${{ matrix.target }}
@@ -290,18 +340,18 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"].split("-")[0])')
-          app="ChxChx Studio.app"
+          app="ChxStudio.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp target/${{ matrix.target }}/release/chxchx-studio "$app/Contents/MacOS/"
-          for binary in target/${{ matrix.target }}/release/chxchx target/${{ matrix.target }}/release/chxchx-*; do
+          cp target/${{ matrix.target }}/release/chxstudio-gui "$app/Contents/MacOS/"
+          for binary in target/${{ matrix.target }}/release/chxstudio target/${{ matrix.target }}/release/chxstudio-*; do
             [ -x "$binary" ] || continue
             case "${binary##*/}" in
-              chxchx-studio|chxchx-installer|chxchx-agent-adapter) continue ;;
+              chxstudio-gui|chxstudio-installer|chxchx-agent-adapter) continue ;;
             esac
             cp "$binary" "$app/Contents/MacOS/"
           done
-          test -x "$app/Contents/MacOS/chxchx-tech"
-          test -x "$app/Contents/MacOS/chxchx"
+          test -x "$app/Contents/MacOS/chxstudio-gui"
+          test -x "$app/Contents/MacOS/chxstudio"
           # Icon from the brand mark.
           icons=$(mktemp -d)/chxchx.iconset
           mkdir -p "$icons"
@@ -313,10 +363,10 @@ jobs:
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
-            <key>CFBundleExecutable</key><string>chxchx-studio</string>
+            <key>CFBundleExecutable</key><string>chxstudio-gui</string>
             <key>CFBundleIdentifier</key><string>dev.chxchx.studio</string>
-            <key>CFBundleName</key><string>ChxChx Studio</string>
-            <key>CFBundleDisplayName</key><string>ChxChx Studio</string>
+            <key>CFBundleName</key><string>ChxStudio</string>
+            <key>CFBundleDisplayName</key><string>ChxStudio</string>
             <key>CFBundleIconFile</key><string>chxchx</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${version}</string>
@@ -329,20 +379,20 @@ jobs:
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           mkdir dmg && cp -R "$app" dmg/
-          hdiutil create -volname "ChxChx Studio" -srcfolder dmg -ov -format UDZO "chxchx-studio-macos-${{ matrix.name }}.dmg"
-          installer="ChxChx Installer.app"
+          hdiutil create -volname "ChxStudio" -srcfolder dmg -ov -format UDZO "chxstudio-macos-${{ matrix.name }}.dmg"
+          installer="ChxStudio Installer.app"
           mkdir -p "$installer/Contents/MacOS" "$installer/Contents/Resources"
-          cp target/${{ matrix.target }}/release/chxchx-installer "$installer/Contents/MacOS/"
+          cp target/${{ matrix.target }}/release/chxstudio-installer "$installer/Contents/MacOS/"
           cp "$app/Contents/Resources/chxchx.icns" "$installer/Contents/Resources/"
-          cp "dist/chxchx-required-tools-macos-${{ matrix.name }}.tar.gz" "$installer/Contents/Resources/"
+          cp "dist/chxstudio-required-tools-macos-${{ matrix.name }}.tar.gz" "$installer/Contents/Resources/"
           cat > "$installer/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
-            <key>CFBundleExecutable</key><string>chxchx-installer</string>
+            <key>CFBundleExecutable</key><string>chxstudio-installer</string>
             <key>CFBundleIdentifier</key><string>dev.chxchx.installer</string>
-            <key>CFBundleName</key><string>ChxChx Installer</string>
-            <key>CFBundleDisplayName</key><string>ChxChx Installer</string>
+            <key>CFBundleName</key><string>ChxStudio Installer</string>
+            <key>CFBundleDisplayName</key><string>ChxStudio Installer</string>
             <key>CFBundleIconFile</key><string>chxchx</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${version}</string>
@@ -354,26 +404,26 @@ jobs:
           plutil -lint "$installer/Contents/Info.plist"
           codesign --force --deep --sign - "$installer"
           codesign --verify --deep --strict "$installer"
-          test -x "$installer/Contents/MacOS/chxchx-installer"
-          test -s "$installer/Contents/Resources/chxchx-required-tools-macos-${{ matrix.name }}.tar.gz"
+          test -x "$installer/Contents/MacOS/chxstudio-installer"
+          test -s "$installer/Contents/Resources/chxstudio-required-tools-macos-${{ matrix.name }}.tar.gz"
           mkdir installer-dmg && cp -R "$installer" installer-dmg/
-          hdiutil create -volname "ChxChx Installer" -srcfolder installer-dmg -ov -format UDZO "chxchx-installer-macos-${{ matrix.name }}.dmg"
+          hdiutil create -volname "ChxStudio Installer" -srcfolder installer-dmg -ov -format UDZO "chxstudio-installer-macos-${{ matrix.name }}.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.name }}-package
-          path: chxchx-studio-macos-${{ matrix.name }}.dmg
+          path: chxstudio-macos-${{ matrix.name }}.dmg
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.name }}-installer-package
-          path: chxchx-installer-macos-${{ matrix.name }}.dmg
+          path: chxstudio-installer-macos-${{ matrix.name }}.dmg
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: required-tools-macos-${{ matrix.name }}
-          path: dist/chxchx-required-tools-macos-${{ matrix.name }}.tar.gz
+          path: dist/chxstudio-required-tools-macos-${{ matrix.name }}.tar.gz
           if-no-files-found: error
           compression-level: 0
 
@@ -429,11 +479,11 @@ jobs:
         with: { name: agent-adapter-wheel, path: dist/downloads/agent-adapter-wheel }
       - name: Write the manifest and checksums
         run: |
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
           if [ "${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}" = "stable" ]; then
-            version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
             channel=stable; tag="v$version"
           else
-            channel=dev; tag=studio-dev-preview
+            channel=dev; tag="dev-$version"
           fi
           python3 packaging/release_assets.py --root . \
             --channel "$channel" --tag "$tag" --commit "$GITHUB_SHA" \
@@ -463,27 +513,25 @@ jobs:
           cd dist/release
           # The listings go to variables: `grep -q` closes the pipe at the first match and, with
           # pipefail, the listing program would then fail with a write error.
-          linux=$(tar -tzf chxchx-studio-ubuntu-x86_64.tar.gz)
-          grep -q '/bin/chxchx-studio$' <<<"$linux" || { echo "El paquete Linux no trae bin/chxchx-studio"; exit 1; }
-          grep -q '/bin/chxchx-tech$' <<<"$linux" || { echo "El paquete Linux no trae bin/chxchx-tech"; exit 1; }
-          grep -q '/bin/chxchx$' <<<"$linux" || { echo "El paquete Linux no trae bin/chxchx"; exit 1; }
-          linux_installer=$(tar -tzf chxchx-installer-linux-x86_64.tar.gz)
-          grep -q '/bin/chxchx-installer$' <<<"$linux_installer" || { echo "Falta el instalador visual Linux"; exit 1; }
+          linux=$(tar -tzf chxstudio-ubuntu-x86_64.tar.gz)
+          grep -q '/bin/chxstudio-gui$' <<<"$linux" || { echo "El paquete Linux no trae bin/chxstudio-gui"; exit 1; }
+          grep -q '/bin/chxstudio$' <<<"$linux" || { echo "El paquete Linux no trae bin/chxstudio"; exit 1; }
+          linux_installer=$(tar -tzf chxstudio-installer-linux-x86_64.tar.gz)
+          grep -q '/bin/chxstudio-installer$' <<<"$linux_installer" || { echo "Falta el instalador visual Linux"; exit 1; }
           grep -q '/iniciar-instalador.sh$' <<<"$linux_installer" || { echo "Falta el lanzador del instalador Linux"; exit 1; }
-          linux_tools=$(tar -tzf chxchx-required-tools-linux-x86_64.tar.gz)
+          linux_tools=$(tar -tzf chxstudio-required-tools-linux-x86_64.tar.gz)
           grep -Fx 'bundle-manifest.txt' <<<"$linux_tools" >/dev/null || { echo "El bundle Linux no tiene manifiesto"; exit 1; }
-          windows_tools=$(unzip -Z1 chxchx-required-tools-windows-x86_64.zip)
+          windows_tools=$(unzip -Z1 chxstudio-required-tools-windows-x86_64.zip)
           grep -Fx 'bundle-manifest.txt' <<<"$windows_tools" >/dev/null || { echo "El bundle Windows no tiene manifiesto"; exit 1; }
-          macos_arm_tools=$(tar -tzf chxchx-required-tools-macos-arm64.tar.gz)
+          macos_arm_tools=$(tar -tzf chxstudio-required-tools-macos-arm64.tar.gz)
           grep -Fx 'bundle-manifest.txt' <<<"$macos_arm_tools" >/dev/null || { echo "El bundle macOS ARM64 no tiene manifiesto"; exit 1; }
-          macos_x64_tools=$(tar -tzf chxchx-required-tools-macos-x86_64.tar.gz)
+          macos_x64_tools=$(tar -tzf chxstudio-required-tools-macos-x86_64.tar.gz)
           grep -Fx 'bundle-manifest.txt' <<<"$macos_x64_tools" >/dev/null || { echo "El bundle macOS x86_64 no tiene manifiesto"; exit 1; }
-          windows=$(unzip -l chxchx-studio-windows-x86_64.zip)
-          grep -q 'bin/chxchx-studio.exe' <<<"$windows" || { echo "El paquete Windows no trae bin/chxchx-studio.exe"; exit 1; }
-          grep -q 'bin/chxchx-tech.exe' <<<"$windows" || { echo "El paquete Windows no trae bin/chxchx-tech.exe"; exit 1; }
-          grep -q 'bin/chxchx.exe' <<<"$windows" || { echo "El paquete Windows no trae bin/chxchx.exe"; exit 1; }
-          ls chxchx-studio-windows-x86_64.msi chxchx-studio-macos-arm64.dmg chxchx-studio-macos-x86_64.dmg \
-            chxchx-installer-macos-arm64.dmg chxchx-installer-macos-x86_64.dmg chxchx_agent_adapter-*.whl
+          windows=$(unzip -l chxstudio-windows-x86_64.zip)
+          grep -q 'bin/chxstudio-gui.exe' <<<"$windows" || { echo "El paquete Windows no trae bin/chxstudio-gui.exe"; exit 1; }
+          grep -q 'bin/chxstudio.exe' <<<"$windows" || { echo "El paquete Windows no trae bin/chxstudio.exe"; exit 1; }
+          ls chxstudio-windows-x86_64.msi chxstudio-macos-arm64.dmg chxstudio-macos-x86_64.dmg \
+            chxstudio-installer-macos-arm64.dmg chxstudio-installer-macos-x86_64.dmg chxchx_agent_adapter-*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets
@@ -497,24 +545,15 @@ jobs:
     needs: stage
     runs-on: ubuntu-latest
     concurrency:
-      group: chxchx-studio-release-${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}
+      group: chxstudio-release-${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) }}
       cancel-in-progress: false
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { name: release-assets, path: dist/release }
-      - name: Replace the rolling preview tag
-        if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view studio-dev-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete studio-dev-preview --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/studio-dev-preview" >/dev/null 2>&1; then
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/studio-dev-preview"
-          fi
       - name: Name the stable release
         id: stable
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'stable' }}
@@ -523,29 +562,38 @@ jobs:
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           # The notes of this version: its section of CHANGELOG.md.
           awk -v v="## $version" 'index($0, v)==1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-      - name: Publish the dev preview
+      - name: Prepare experimental release notes
+        id: dev
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: studio-dev-preview
-          target_commitish: ${{ github.sha }}
-          name: ChxChx Studio · dev preview (Rust)
-          body: |
-            Rolling preview of the Rust product built from commit `${{ github.sha }}`.
-            Only machines on the `dev` channel receive it; the stable channel is untouched.
-            Assets: Linux x86_64, Windows x86_64 (per-user MSI and ZIP), and macOS (Apple Silicon and Intel).
-            Not signed or notarized.
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          files: dist/release/*
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          base=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          {
+            echo "Build experimental \`${version}\` desde el commit \`${GITHUB_SHA}\`. Esta versión es prerelease."
+            echo
+            echo "Cambios desde la última estable (\`${base:-ninguna}\`):"
+            echo
+            if [ -n "$base" ]; then git log --no-merges --pretty='- %s' "$base..$GITHUB_SHA" | head -100; fi
+          } > dev-notes.md
+      - name: Publish the permanent experimental release
+        if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          tag="dev-${version}"
+          gh release create "$tag" dist/release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "ChxStudio dev ${version}" \
+            --notes-file dev-notes.md --prerelease --latest=false
       - name: Publish the stable release
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'stable' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.stable.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: ChxChx ${{ steps.stable.outputs.tag }}
+          name: ChxStudio ${{ steps.stable.outputs.tag }}
           body_path: notes.md
           prerelease: false
           make_latest: true

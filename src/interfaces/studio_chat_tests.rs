@@ -342,7 +342,7 @@ fn studio_releases_context_generates_a_hidden_handoff_and_consumes_it_after_a_fr
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     let root = std::env::temp_dir().join(format!(
-        "chxchx-studio-handoff-{}-{}",
+        "chxstudio-handoff-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -469,4 +469,104 @@ fn studio_releases_context_generates_a_hidden_handoff_and_consumes_it_after_a_fr
         "the hidden summary never appears in the visible chat"
     );
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_message_offers_its_link_and_its_code_only_web_links_open_and_a_code_can_be_copied() {
+    let mut state = dashboard();
+    state.chat.chats[0].model.apply(&json!({
+        "schema": model::SCHEMA, "schema_version": model::SCHEMA_VERSION,
+        "type": "message", "role": "assistant",
+        "text": "Abre https://github.com/login/device y escribe el código ABCD-1234.\n\n```\nhttps://no-se-toca.dev\n```",
+    }));
+    sync(&mut state.chat.chats[0]);
+    let chat = &state.chat.chats[0];
+    assert!(
+        chat.rendered
+            .iter()
+            .any(|(_, content)| !content.items().is_empty()),
+        "the answer is drawn as Markdown"
+    );
+    // The message offers its links and its code as buttons.
+    let entry = chat
+        .model
+        .entries
+        .iter()
+        .find(|e| e.kind == Kind::Assistant)
+        .unwrap();
+    let offered = crate::features::chat_links::actions(&entry.text);
+    assert_eq!(offered.len(), 3, "{offered:?}");
+
+    // Clicking anything that is not a web link is refused, never opened.
+    let _ = update(&mut state, Event::OpenLink("file:///etc/passwd".into()));
+    assert!(state.message.contains("no lo abro"), "{}", state.message);
+    let _ = update(&mut state, Event::OpenLink("javascript:alert(1)".into()));
+    assert!(state.message.contains("no lo abro"));
+    // Copying a code confirms it.
+    let _ = update(&mut state, Event::CopyText("ABCD-1234".into()));
+    assert_eq!(state.message, "Copiado al portapapeles.");
+}
+
+#[test]
+fn a_link_that_is_still_being_written_makes_the_markdown_start_again() {
+    use super::prepare::touches_a_link;
+    assert!(
+        touches_a_link("Entra a https://auth.exam", 10),
+        "the tail holds the start of a link"
+    );
+    assert!(
+        touches_a_link("Entra a https://auth.exampleple.com/x ahora", 30),
+        "the link is cut at what was parsed"
+    );
+    assert!(!touches_a_link(
+        "Una respuesta larga sin enlaces, escrita poco a poco.",
+        20
+    ));
+    let long = format!("https://a.dev/x {}", "palabra ".repeat(100));
+    assert!(
+        !touches_a_link(&long, 700),
+        "a link far behind is already parsed"
+    );
+}
+
+#[test]
+fn model_access_and_network_come_back_when_the_chat_opens_again() {
+    let mut state = dashboard();
+    let agent = state.chat.chats[0].agent.clone();
+    let _ = update(&mut state, Event::Access("workspace-commands".into()));
+    let _ = update(&mut state, Event::Network(true));
+    let _ = update(&mut state, Event::Effort("high".into()));
+    state.chat.chats[0].model_id = Some("opus".into());
+    remember(&mut state);
+    state.chat.chats.clear();
+    state.chat.active = 0;
+    let _ = open(&mut state, agent.clone());
+    let chat = &state.chat.chats[0];
+    assert_eq!(chat.mode, "workspace-commands");
+    assert!(chat.network);
+    assert_eq!(chat.effort.as_deref(), Some("high"));
+    assert_eq!(chat.model_id.as_deref(), Some("opus"));
+
+    // Full access is remembered too, because the person chose it.
+    let _ = update(&mut state, Event::Access("full-access".into()));
+    state.chat.chats.clear();
+    let _ = open(&mut state, agent);
+    assert_eq!(state.chat.chats[0].mode, "full-access");
+}
+
+#[test]
+fn typed_commands_change_network_access_and_effort_like_the_panels() {
+    let mut state = dashboard();
+    let _ = slash::resolve(&mut state, "/red si");
+    assert!(state.chat.chats[0].network);
+    let _ = slash::resolve(&mut state, "/red");
+    assert!(!state.chat.chats[0].network);
+    let _ = slash::resolve(&mut state, "/acceso lectura");
+    assert_eq!(state.chat.chats[0].mode, "read-only");
+    let _ = slash::resolve(&mut state, "/estado");
+    assert!(
+        slash::items(&state.chat.chats[0], "lim")
+            .iter()
+            .any(|i| i.name == "limites")
+    );
 }

@@ -138,14 +138,24 @@ pub(in crate::interfaces::studio) fn refresh(state: &mut Dashboard) -> Task<Mess
     }
     let history = state.git.tab != git::Tab::Changes;
     let (project, trusted, known, history) = request(state, history);
+    let epoch = state.git.epoch;
     jobs::run(
         state,
         move || load(project, trusted, known, history),
-        |state, result| {
-            apply(state, result);
+        move |state, result| {
+            if state.git.epoch == epoch {
+                apply(state, result);
+            }
             Task::none()
         },
     )
+}
+
+/// Where the repository stands: the commit and the branch. A new branch made on the same commit
+/// (from a terminal, an agent or the command line) moves only the branch, and the lists of
+/// branches and history must still be read again.
+fn position(status: Option<&GitStatus>) -> Option<(String, String)> {
+    status.map(|status| (status.oid.clone(), status.head.clone()))
 }
 
 /// Background refresh for the timer and after saving a file: no indicator, no overlap.
@@ -155,17 +165,18 @@ pub(in crate::interfaces::studio) fn poll(state: &mut Dashboard) -> Task<Message
     }
     state.git.polling = true;
     // Only the status is read; the history reloads when the repository moved.
-    let before = state.git.status.as_ref().map(|status| status.oid.clone());
+    let before = position(state.git.status.as_ref());
     let (project, trusted, known, history) = request(state, false);
+    let epoch = state.git.epoch;
     jobs::quiet(
         move || load(project, trusted, known, history),
         move |state, result| {
             state.git.polling = false;
-            if state.git.busy.is_some() {
+            if state.git.busy.is_some() || state.git.epoch != epoch {
                 return Task::none();
             }
             apply(state, result);
-            let moved = state.git.status.as_ref().map(|status| status.oid.clone()) != before;
+            let moved = position(state.git.status.as_ref()) != before;
             if moved && state.git.tab != git::Tab::Changes {
                 return refresh(state);
             }
@@ -197,19 +208,22 @@ pub(super) fn act(
     label: &'static str,
     job: impl FnOnce(Repository) -> Result<String, GitFailure> + Send + 'static,
 ) -> Task<Message> {
-    let Some(repo) = state.git.repo.clone() else {
+    let Some(mut repo) = state.git.repo.clone() else {
         return Task::none();
     };
     if state.git.busy.is_some() {
         return Task::none();
     }
+    repo.trusted = trusted(state);
     state.git.busy = Some(label);
+    state.git.epoch += 1;
     state.git.confirm = None;
     jobs::run(
         state,
         move || job(repo),
         |state, result| {
             state.git.busy = None;
+            state.git.epoch += 1;
             match result {
                 Ok(text) => say(state, true, text),
                 Err(failure) => {
@@ -222,4 +236,26 @@ pub(super) fn act(
             refresh(state)
         },
     )
+}
+
+#[cfg(test)]
+mod position_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_branch_on_the_same_commit_counts_as_a_move() {
+        let status = |head: &str| {
+            crate::features::git::parse::parse_status(&format!(
+                "# branch.oid abc\0# branch.head {head}\0"
+            ))
+        };
+        assert_ne!(
+            position(Some(&status("main"))),
+            position(Some(&status("trabajo")))
+        );
+        assert_eq!(
+            position(Some(&status("main"))),
+            position(Some(&status("main")))
+        );
+    }
 }

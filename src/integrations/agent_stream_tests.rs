@@ -165,3 +165,56 @@ fn claude_live_control_requests_become_permission_and_question_cards() {
     assert_eq!(events[0]["questions"][0]["options"][0]["label"], "Azul");
     assert_event_schema(&events);
 }
+
+#[test]
+fn a_claude_message_reports_what_it_used_live_once_per_message_id() {
+    let record = json!({"type":"assistant", "message":{"id":"msg_1",
+        "usage":{"input_tokens":10, "cache_read_input_tokens":90, "cache_creation_input_tokens":5, "output_tokens":7},
+        "content":[{"type":"text", "text":"Hola"}]}});
+    let events = normalize("Claude", &record);
+    assert_eq!(kinds(&events), ["usage_live", "message"]);
+    assert_eq!(events[0]["message_id"], "msg_1");
+    assert_eq!(
+        (
+            events[0]["input_tokens"].as_i64(),
+            events[0]["output_tokens"].as_i64()
+        ),
+        (Some(105), Some(7))
+    );
+    assert_event_schema(&events);
+    // A message without an id or without usage reports nothing live.
+    let bare = json!({"type":"assistant", "message":{"content":[{"type":"text", "text":"x"}]}});
+    assert_eq!(kinds(&normalize("Claude", &bare)), ["message"]);
+}
+
+#[test]
+fn a_claude_rate_limit_event_becomes_the_five_hour_and_weekly_windows() {
+    let record = json!({"type":"rate_limit_event", "rate_limit_info":{
+        "status":"allowed", "rateLimitType":"five_hour", "resetsAt":100,
+        "unifiedWindows":{
+            "five_hour":{"utilization":0.02, "resetsAt":100, "status":"allowed"},
+            "seven_day":{"utilization":0.25, "resetsAt":200, "status":"allowed"}}}});
+    let events = normalize("Claude", &record);
+    assert_eq!(kinds(&events), ["limits"]);
+    assert_event_schema(&events);
+    assert_eq!(events[0]["primary"]["used_percent"], 2.0);
+    assert_eq!(events[0]["primary"]["window_minutes"], 300);
+    assert_eq!(events[0]["secondary"]["used_percent"], 25.0);
+    assert_eq!(events[0]["secondary"]["resets_at"], 200);
+
+    let bare = json!({"type":"rate_limit_event", "rate_limit_info":{"status":"allowed"}});
+    assert!(normalize("Claude", &bare).is_empty());
+}
+
+#[test]
+fn claude_result_that_ends_in_an_error_subtype_is_shown_even_without_is_error() {
+    let events = normalize(
+        "Claude",
+        &json!({"type":"result","subtype":"error_max_turns","is_error":false,"usage":{}}),
+    );
+    let error = events
+        .iter()
+        .find(|event| event["type"] == "error")
+        .expect("the cut-off turn is reported");
+    assert_eq!(error["message"], "error_max_turns");
+}

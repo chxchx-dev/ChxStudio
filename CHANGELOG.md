@@ -1,7 +1,34 @@
 # Changelog
 
-## Sin publicar
+## 0.7.5-dev.1 — canal de desarrollo (no estable)
 
+- **Canales separados:** `main` publica estable (`vX.Y.Z`), `dev` integra cambios y `vdev` publica builds experimentales con tags permanentes `dev-X.Y.Z-dev.N`. Los instaladores y el actualizador consultan la versión declarada por `vdev`; ya no se mueve un tag para encontrar el build más reciente.
+- **Actualizador:** compara los sufijos de prerelease como números (`dev.10` es más nuevo que `dev.9`).
+
+## 0.7.4 — ChxStudio, fusión visual y marca blanca
+
+- **Git en Studio:** fusiona ramas con una revisión antes del commit y resuelve conflictos de texto comparando ambos lados y editando el resultado.
+- **Marca blanca:** elige el nombre del asistente en Ajustes → Identidad y cambia de proveedor en un selector discreto.
+- **Windows x64:** MSI sin firma Authenticode con Studio, CLI, runtime del adaptador, Basic Memory y Serena incluidos. Corregidos el acceso del menú Inicio y las comprobaciones de los comandos instalados.
+- **Ayuda → Buscar actualizaciones:** descarga directamente el instalador adecuado para tu plataforma o abre las notas de la versión.
+
+- **El producto pasa a llamarse ChxStudio.** Un solo comando, `chxstudio` (sin argumentos abre Studio; `chxstudio studio .`, `chxstudio tui .`, `chxstudio doctor`…). Desaparecen `chxchx-tech` y `chxchx`; la ventana de Studio es `chxstudio-gui`, y los paquetes e instaladores se llaman `chxstudio-*`.
+- **Tus datos se conservan:** Linux y macOS mueven `~/.chxchx-tech-lead` a `~/.chxstudio` y dejan un enlace en la ruta anterior. Windows sigue usando la carpeta anterior si ya existe. `CHXCHX_TECH_HOME` sigue valiendo como respaldo de `CHXSTUDIO_HOME`. Un proyecto con `.ai/chxchx-tech.toml` sigue funcionando tal cual; los proyectos nuevos usan `.ai/chxstudio.toml`.
+- **Al actualizar con `install.sh`** se retiran los comandos, el lanzador y la entrada del menú con los nombres viejos (solo los que instaló ChxChx). El nodo local instalado como servicio hay que reinstalarlo una vez: `chxstudio node service install`.
+- **No cambian** (son contratos con datos y archivos que ya existen): los esquemas `chxchx.*`, el servicio de agentes `chxchx-agent-adapter`, las marcas `chxchx-tech:start/end` de los bloques administrados, las skills `chxchx-*`, el repositorio `chxchx-dev/chxchx-tech-lead` y, en Windows, las carpetas y claves del registro del instalador.
+
+## 0.7.3 — Enlaces y códigos fáciles de usar, y el logo
+
+Ahora las respuestas de los agentes se pueden usar sin copiar y pegar a mano, y la ventana de Studio muestra su logo.
+
+- **Enlaces y códigos de los agentes, fáciles de usar**: los enlaces sueltos de una respuesta son clicables y se abren en el navegador (solo `http` y `https`, y solo con tu clic); debajo de cada respuesta salen botones «Abrir …» y «Copiar enlace»; un código de inicio de sesión (`ABCD-1234`, un PIN) sale como «Copiar código …» (solo donde el texto habla de un código); y cada bloque de código lleva «Copiar».
+- **Mac Intel sin Serena (por ahora)**: el instalador de macOS Intel trae Basic Memory pero no Serena, y lo dice al instalar. Serena 2.1.0 exige `cryptography 50`, que ya no publica ruedas para Mac Intel; las demás plataformas (Apple Silicon, Linux y Windows) siguen con las dos herramientas. Para que Basic Memory sí pueda instalarse en Mac Intel, el bloqueo de herramientas usa `cryptography 48.0.1` y `onnxruntime 1.23.2` en todas las plataformas.
+- **El logo en vez de una letra (Linux/Wayland)**: Studio ahora se identifica como `chxchx-studio`, que es como el escritorio asocia el icono con el lanzador.
+
+## 0.7.2 — Modo plan para Codex y Claude
+
+- **Gasto en vivo**: mientras un turno de Claude o de Codex corre, la barra de uso del chat muestra «En curso (modelo · esfuerzo): 12k de entrada · 3k de salida» y va creciendo con cada respuesta del agente; al terminar, las cifras finales del agente reemplazan lo mostrado y se suman a los totales y al gasto por modelo. Si el turno se detiene o falla sin cifras finales, lo que alcanzó a usar cuenta igual. El costo en dólares sigue apareciendo al terminar el turno, porque los agentes no lo informan por adelantado; OpenCode y los turnos que corren en el nodo todavía no lo muestran en vivo.
+- **Instaladores con las herramientas requeridas dentro**: cada instalador (MSI de Windows, Linux y macOS) trae Basic Memory `1.0.0` y Serena `2.1.0` con versiones y dependencias fijadas, y `tools install --bundle` actualiza instalaciones anteriores sin red. Al actualizar se reemplazan aunque ya existan. Instalar Studio todavía necesita conexión para bajar sus componentes generales.
 - **Modo plan también para Claude, y el gasto por modelo**: en un chat de Claude, `/plan` planea con `opus` en `high` (solo lectura). Cuando dices «adelante» (o `/desarrollar`), todo el desarrollo sigue con `sonnet` en `medium` y con los permisos que tenga el chat; `/planear` vuelve a planear y `/plan` lo apaga. Claude no empieza a desarrollar solo: al terminar el plan avisa «Plan listo» y esperas tu orden. La barra de uso del chat muestra ahora lo que gastó cada modelo en el modo plan (entrada/salida y, si el agente lo informa, el costo en dólares), por ejemplo `opus · high: 13k/3.5k · US$ 0.50  ·  sonnet · medium: 30k/9k · US$ 0.20`. Los modelos de Claude se cambian en `model-route.json` (`claude_planner_model`, `claude_planner_effort`, `claude_developer_model`, `claude_developer_effort`).
 - **Modo plan en los chats de Codex (`/plan`)**: un modelo piensa y otro escribe el plan. Con `/plan` el chat pasa a solo lectura: planeas con `gpt-6.1-terra` en `high`; cuando Terra termina con «Listo para escribir el plan · complejidad: normal|alta» (o tú le pides «escribe el plan»), Studio lanza solo el turno siguiente con `gpt-6-luna`: en `high`, o en `xhigh` si el trabajo es complejo. Después del plan el chat vuelve a planear; `/plan` otra vez lo apaga y vuelves a tu modelo y esfuerzo. El chip «Plan · modelo · esfuerzo» del encabezado muestra con qué corrió el último turno. Los modelos y esfuerzos se cambian en `<carpeta de ChxChx>/model-route/model-route.json` (campos `planner_model`, `planner_effort`, `writer_model`, `writer_effort`, `writer_deep_effort`; lo inválido se ignora).
 

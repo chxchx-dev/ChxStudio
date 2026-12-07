@@ -37,6 +37,12 @@ mod file_types;
 mod git;
 #[path = "studio_git_view.rs"]
 mod git_view;
+#[cfg(feature = "hive")]
+#[path = "studio_hive.rs"]
+mod hive;
+#[cfg(not(feature = "hive"))]
+#[path = "studio_hive_off.rs"]
+mod hive;
 #[path = "studio_home.rs"]
 mod home;
 #[path = "studio_icons.rs"]
@@ -146,6 +152,7 @@ struct Dashboard {
     settings: settings::State,
     menu: menu::State,
     search: search::State,
+    hive: hive::State,
     git: git::State,
     page: Page,
     root: PathBuf,
@@ -185,6 +192,7 @@ enum Message {
     Settings(settings::Event),
     Menu(menu::Event),
     Search(search::Event),
+    Hive(hive::Event),
     Git(git::Event),
     /// Runs several messages in order (open a section, then start its command).
     Sequence(Vec<Message>),
@@ -277,7 +285,7 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
             let mut state = Dashboard {
                 terminal: terminal::State::default(),
                 agents: agents::State {
-                    auto_chat: std::env::var("CHXCHX_STUDIO_CHAT")
+                    auto_chat: std::env::var("CHXSTUDIO_STUDIO_CHAT")
                         .ok()
                         .filter(|id| !id.is_empty()),
                     ..agents::State::default()
@@ -295,6 +303,7 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
                 settings: settings::State::default(),
                 menu: menu::State::default(),
                 search: search::State::default(),
+                hive: hive::State::default(),
                 git: git::State::default(),
                 page: Page::Home,
                 root: path.clone(),
@@ -315,8 +324,8 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
             };
             session::apply(&mut state);
             settings::apply(&state);
-            // A page to open at start, for screenshots and tests (like `CHXCHX_STUDIO_CHAT`).
-            if std::env::var("CHXCHX_STUDIO_PAGE").ok().as_deref() == Some("settings") {
+            // A page to open at start, for screenshots and tests (like `CHXSTUDIO_STUDIO_CHAT`).
+            if std::env::var("CHXSTUDIO_STUDIO_PAGE").ok().as_deref() == Some("settings") {
                 state.page = Page::Settings;
             }
             // Settings can be the first page (the session restores it): its Identity card reads
@@ -337,6 +346,24 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
                 plans::refresh(&mut state),
                 agents::refresh(&mut state),
                 git::refresh(&mut state),
+                // Basic Memory and Serena stay registered in Claude Code at every start/restart.
+                {
+                    let root = path.clone();
+                    jobs::quiet(
+                        move || crate::features::mcp_auto::ensure_claude(&root),
+                        |state, result| {
+                            match result {
+                                Ok(Some(done)) => state.message = done,
+                                Ok(None) => {}
+                                Err(error) => {
+                                    state.message =
+                                        format!("No pude activar Basic Memory: {error}");
+                                }
+                            }
+                            Task::none()
+                        },
+                    )
+                },
                 file.as_ref()
                     .map(|file| editor::load(path.clone(), file.clone()))
                     .unwrap_or_else(Task::none),
@@ -371,16 +398,26 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
         actions::update,
         ide::view,
     )
-    .title(|state: &Dashboard| format!("{} — ChxChx Studio", chrome::project_name(state)))
+    .title(|state: &Dashboard| format!("{} — ChxStudio", chrome::project_name(state)))
     .theme(|_: &Dashboard| design::theme())
     .scale_factor(|state: &Dashboard| state.session.scale())
     .default_font(design::UI)
-    .window(iced::window::Settings {
-        size: window_size,
-        position: iced::window::Position::Centered,
-        min_size: Some(iced::Size::new(880.0, 520.0)),
-        icon: brand::window_icon(),
-        ..Default::default()
+    .window({
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut window = iced::window::Settings {
+            size: window_size,
+            position: iced::window::Position::Centered,
+            min_size: Some(iced::Size::new(880.0, 520.0)),
+            icon: brand::window_icon(),
+            ..Default::default()
+        };
+        // Wayland finds the icon through the app id (it matches `chxstudio.desktop`): without one
+        // the desktop shows a generic letter instead of the logo.
+        #[cfg(target_os = "linux")]
+        {
+            window.platform_specific.application_id = "chxstudio".to_owned();
+        }
+        window
     })
     .exit_on_close_request(false)
     .subscription(|state: &Dashboard| {
@@ -441,5 +478,5 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
         iced::Subscription::batch(subscriptions)
     })
     .run()
-    .map_err(|error| format!("No se pudo abrir ChxChx Studio: {error}"))
+    .map_err(|error| format!("No se pudo abrir ChxStudio: {error}"))
 }

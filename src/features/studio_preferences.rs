@@ -1,4 +1,4 @@
-//! Studio preferences and per-project session, persisted as JSON in the ChxChx home.
+//! Studio preferences and per-project session, persisted as JSON in the ChxStudio home.
 //!
 //! Mirrors what the Qt Studio kept in QSettings (recent projects, recent files, clean
 //! editor session, layout) without importing its registry. Nothing here grants trust,
@@ -77,15 +77,48 @@ pub struct NodePrefs {
     pub delegate: bool,
 }
 
+/// Whether an official extension is on (ADR 0018) and when the person accepted what it does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtensionPrefs {
+    pub enabled: bool,
+    /// RFC 3339 time of the last time it was turned on.
+    pub accepted_at: Option<String>,
+}
+
+/// What the person chose in an agent's chat, kept so closing or restarting does not undo it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatChoices {
+    /// Access level (`read-only`, `workspace-write`, `workspace-commands`, `full-access`).
+    pub mode: String,
+    pub network: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+pub const CHAT_MODES: [&str; 4] = [
+    "read-only",
+    "workspace-write",
+    "workspace-commands",
+    "full-access",
+];
+const MAX_CHAT_AGENTS: usize = 16;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectSession {
+    /// Per agent id: model, effort, access and network.
+    pub chats: BTreeMap<String, ChatChoices>,
     pub tabs: Vec<String>,
     pub active: Option<String>,
     pub expanded: Vec<String>,
     pub recent_files: Vec<String>,
     /// Last visited section of the Home tab.
     pub page: String,
+    /// Colmena writes `.ai/board.json` after every change. Off unless the person asks, so a public
+    /// repository never gets the plan by surprise.
+    pub hive_auto_export: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,6 +132,16 @@ pub struct Preferences {
     pub recent_projects: Vec<String>,
     pub projects: BTreeMap<String, ProjectSession>,
     pub node: NodePrefs,
+    /// Official extensions by id. Anything not listed is off.
+    pub extensions: BTreeMap<String, ExtensionPrefs>,
+}
+
+impl Preferences {
+    /// Whether the extension is on in this installation. A build that does not contain it says no.
+    pub fn extension_enabled(&self, id: &str) -> bool {
+        crate::features::extensions::available(id)
+            && self.extensions.get(id).is_some_and(|prefs| prefs.enabled)
+    }
 }
 
 impl Default for Preferences {
@@ -111,6 +154,7 @@ impl Default for Preferences {
             recent_projects: Vec::new(),
             projects: BTreeMap::new(),
             node: NodePrefs::default(),
+            extensions: BTreeMap::new(),
         }
     }
 }
@@ -202,6 +246,25 @@ impl Preferences {
             self.projects.pop_first();
         }
         for session in self.projects.values_mut() {
+            session
+                .chats
+                .retain(|agent, _| !agent.is_empty() && agent.len() <= 64);
+            while session.chats.len() > MAX_CHAT_AGENTS {
+                session.chats.pop_last();
+            }
+            for choices in session.chats.values_mut() {
+                if !CHAT_MODES.contains(&choices.mode.as_str()) {
+                    choices.mode = "workspace-write".to_owned();
+                }
+                for value in [&mut choices.model, &mut choices.effort] {
+                    if value
+                        .as_deref()
+                        .is_some_and(|v| v.is_empty() || v.len() > 160)
+                    {
+                        *value = None;
+                    }
+                }
+            }
             clean_paths(&mut session.tabs, MAX_TABS);
             clean_paths(&mut session.expanded, MAX_EXPANDED);
             clean_paths(&mut session.recent_files, MAX_RECENT_FILES);
@@ -268,7 +331,7 @@ pub fn load() -> LoadedPreferences {
         None => LoadedPreferences {
             preferences: Preferences::default(),
             warning: Some(
-                "No se pudo resolver CHXCHX_TECH_HOME; no se guardarán preferencias".into(),
+                "No se pudo resolver CHXSTUDIO_HOME; no se guardarán preferencias".into(),
             ),
             writable: false,
         },
@@ -276,7 +339,7 @@ pub fn load() -> LoadedPreferences {
 }
 
 pub fn save(preferences: &Preferences) -> Result<(), String> {
-    let home = application_home().ok_or("No se pudo resolver CHXCHX_TECH_HOME")?;
+    let home = application_home().ok_or("No se pudo resolver CHXSTUDIO_HOME")?;
     save_to(&home, preferences)
 }
 
@@ -339,16 +402,19 @@ pub fn load_from(home: &Path) -> LoadedPreferences {
 pub fn save_to(home: &Path, preferences: &Preferences) -> Result<(), String> {
     let mut preferences = preferences.clone();
     preferences.sanitize();
-    let json = serde_json::to_vec_pretty(&preferences)
-        .map_err(|error| format!("No se pudieron serializar las preferencias: {error}"))?;
-    fs::create_dir_all(home)
-        .map_err(|error| format!("No se pudo crear {}: {error}", home.display()))?;
     let target = home.join(FILE_NAME);
     if fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(format!(
             "{FILE_NAME} es un enlace simbólico; no se modificó"
         ));
     }
+    let mut value = serde_json::to_value(&preferences)
+        .map_err(|error| format!("No se pudieron serializar las preferencias: {error}"))?;
+    keep_unknown_keys(&target, &mut value);
+    let json = serde_json::to_vec_pretty(&value)
+        .map_err(|error| format!("No se pudieron serializar las preferencias: {error}"))?;
+    fs::create_dir_all(home)
+        .map_err(|error| format!("No se pudo crear {}: {error}", home.display()))?;
     let temp: PathBuf = home.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
     let result = (|| {
         let mut file = fs::File::create(&temp)?;
@@ -362,6 +428,24 @@ pub fn save_to(home: &Path, preferences: &Preferences) -> Result<(), String> {
         return Err(format!("No se pudieron guardar las preferencias: {error}"));
     }
     Ok(())
+}
+
+/// Another Studio (older, or a newer one open at the same time) may have written keys this build
+/// does not know. Saving must not erase them, so top-level keys already on disk and absent from
+/// what is being written are carried over.
+fn keep_unknown_keys(target: &Path, value: &mut serde_json::Value) {
+    let Some(new) = value.as_object_mut() else {
+        return;
+    };
+    let Ok(bytes) = fs::read(target) else {
+        return;
+    };
+    let Ok(serde_json::Value::Object(existing)) = serde_json::from_slice(&bytes) else {
+        return;
+    };
+    for (key, old) in existing {
+        new.entry(key).or_insert(old);
+    }
 }
 
 #[cfg(test)]

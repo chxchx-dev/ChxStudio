@@ -179,8 +179,10 @@ pub(super) enum Event {
     Pick(usize, usize, String),
     /// Sends the picked options of the question card at this entry.
     Reply(usize),
-    /// Links of the Markdown are shown, not followed.
-    Link,
+    /// A link of a message was clicked: it opens in the browser if it is a web link.
+    OpenLink(String),
+    /// Copies this text (a code of a message, a code block).
+    CopyText(String),
     /// The "Adjuntar" button.
     Attach,
     Picked(String, Vec<PathBuf>),
@@ -229,6 +231,9 @@ pub(super) enum Event {
     Network(bool),
     Model(String),
     Effort(String),
+    /// Reads the plan's 5 hour and weekly limits once; nothing refreshes them on its own.
+    RefreshLimits,
+    LimitsRead(String, Option<crate::features::agent_limits::Snapshot>),
     NewChat,
 }
 
@@ -290,7 +295,19 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
             with_chat(state, |chat| pick(chat, entry, question, label))
         }
         Event::Reply(index) => reply(state, index),
-        Event::Link => {}
+        Event::OpenLink(url) => match crate::integrations::system_open::open_url(&url) {
+            Ok(()) => {
+                state.message = format!(
+                    "Abriendo {} en el navegador.",
+                    crate::features::chat_links::label(&url)
+                );
+            }
+            Err(error) => state.message = error,
+        },
+        Event::CopyText(text) => {
+            state.message = "Copiado al portapapeles.".to_owned();
+            return iced::clipboard::write(text);
+        }
         Event::Attach => return images::attach(state),
         Event::Picked(id, paths) => return images::picked(id, paths),
         Event::Dropped(path) => return images::dropped(state, path),
@@ -383,19 +400,33 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
         Event::Starter(text) => with_chat(state, |chat| {
             chat.composer = text_editor::Content::with_text(&text)
         }),
-        Event::Access(mode) => with_chat(state, |chat| chat.mode = mode),
-        Event::Network(on) => with_chat(state, |chat| chat.network = on),
-        Event::Model(id) => with_chat(state, |chat| {
-            chat.effort = chat
-                .options
-                .as_ref()
-                .and_then(|o| o.models.iter().find(|m| m.id == id))
-                .map(|m| m.default_effort.clone())
-                .filter(|e| !e.is_empty());
-            chat.model_id = Some(id);
-            chat.models_open = false;
-        }),
-        Event::Effort(effort) => with_chat(state, |chat| chat.effort = Some(effort)),
+        Event::Access(mode) => {
+            with_chat(state, |chat| chat.mode = mode);
+            remember(state);
+        }
+        Event::Network(on) => {
+            with_chat(state, |chat| chat.network = on);
+            remember(state);
+        }
+        Event::Model(id) => {
+            with_chat(state, |chat| {
+                chat.effort = chat
+                    .options
+                    .as_ref()
+                    .and_then(|o| o.models.iter().find(|m| m.id == id))
+                    .map(|m| m.default_effort.clone())
+                    .filter(|e| !e.is_empty());
+                chat.model_id = Some(id);
+                chat.models_open = false;
+            });
+            remember(state);
+        }
+        Event::Effort(effort) => {
+            with_chat(state, |chat| chat.effort = Some(effort));
+            remember(state);
+        }
+        Event::RefreshLimits => return refresh_limits(state),
+        Event::LimitsRead(id, snapshot) => limits_read(state, &id, snapshot),
         Event::NewChat => return new_chat(state),
     }
     Task::none()
@@ -405,6 +436,62 @@ fn with_agent(state: &mut Dashboard, id: &str, apply: impl FnOnce(&mut Chat)) {
     if let Some(chat) = state.chat.chats.iter_mut().find(|c| c.agent.id == id) {
         apply(chat);
     }
+}
+
+fn refresh_limits(state: &mut Dashboard) -> Task<Message> {
+    let Some(chat) = state.chat.chats.get(state.chat.active) else {
+        return Task::none();
+    };
+    let id = chat.agent.id.clone();
+    let claude = chat.agent.provider == crate::features::agents::Provider::Claude;
+    jobs::quiet(
+        move || {
+            if claude {
+                crate::features::agent_limits::claude_snapshot()
+            } else {
+                crate::features::agent_limits::codex_home()
+                    .and_then(|home| crate::features::agent_limits::codex_snapshot(&home))
+            }
+        },
+        move |_, snapshot| Task::done(Message::Chat(Event::LimitsRead(id, snapshot))),
+    )
+}
+
+fn limits_read(
+    state: &mut Dashboard,
+    id: &str,
+    snapshot: Option<crate::features::agent_limits::Snapshot>,
+) {
+    let Some(snapshot) = snapshot else {
+        state.message =
+            "Aún no hay límites guardados; aparecen después de tu primer mensaje con este agente."
+                .to_owned();
+        return;
+    };
+    with_agent(state, id, |chat| {
+        let usage = &mut chat.model.usage;
+        usage.primary = snapshot.primary;
+        usage.secondary = snapshot.secondary;
+        usage.plan = snapshot.plan;
+        usage.limits_at = snapshot.observed_at;
+    });
+}
+
+/// Keeps the active chat's model, effort, access and network for the next time it opens.
+fn remember(state: &mut Dashboard) {
+    let Some(chat) = state.chat.chats.get(state.chat.active) else {
+        return;
+    };
+    let choices = crate::features::studio_preferences::ChatChoices {
+        mode: chat.mode.clone(),
+        network: chat.network,
+        model: chat.model_id.clone(),
+        effort: chat.effort.clone(),
+    };
+    let agent = chat.agent.id.clone();
+    state.session.edit_session(|session| {
+        session.chats.insert(agent, choices);
+    });
 }
 
 fn with_chat(state: &mut Dashboard, apply: impl FnOnce(&mut Chat)) {
@@ -424,7 +511,16 @@ fn tick(state: &mut Dashboard) {
                 {
                     chat.turn_replies.push(text.to_owned());
                 }
+                let fresh_limits = chat.agent.provider == crate::features::agents::Provider::Claude
+                    && event.get("type").and_then(Value::as_str) == Some("limits");
                 chat.model.apply(&event);
+                if fresh_limits {
+                    let usage = &chat.model.usage;
+                    let (primary, secondary) = (usage.primary, usage.secondary);
+                    std::thread::spawn(move || {
+                        crate::features::agent_limits::remember_claude(&primary, &secondary);
+                    });
+                }
             }
         }
         let finished = chat.turn.as_ref().is_some_and(|turn| turn.exit.is_some());
@@ -481,12 +577,17 @@ fn tick(state: &mut Dashboard) {
             let remote = turn.is_remote();
             drop(turn);
             let replies = std::mem::take(&mut chat.turn_replies);
+            let silent_end = replies.is_empty() && !remote;
             if let Some(pick) = chat.turn_pick.take() {
                 let usage = &chat.model.usage;
-                let (input, output) = (
+                let (mut input, mut output) = (
                     usage.input_tokens - chat.usage_mark.0,
                     usage.output_tokens - chat.usage_mark.1,
                 );
+                if input <= 0 && output <= 0 {
+                    // The turn ended without its final figures (stopped, failed): what it used live still counts.
+                    (input, output) = chat.model.live_tokens();
+                }
                 let cost = usage
                     .cost_usd
                     .map(|now| now - chat.usage_mark.2.unwrap_or(0.0));
@@ -562,7 +663,19 @@ fn tick(state: &mut Dashboard) {
             }
             crate::integrations::process_memory::give_back_soon();
             images::cleanup(chat);
+            chat.model.live.clear();
             chat.model.expire_live_requests();
+            if code == 0
+                && !cancelled
+                && silent_end
+                && !chat.model.entries.iter().any(|e| e.kind == Kind::Error)
+            {
+                chat.model.apply(&json!({
+                    "schema": model::SCHEMA, "schema_version": model::SCHEMA_VERSION,
+                    "type": "notice",
+                    "message": "El agente terminó sin dar una respuesta de texto. Si esperabas más, escribe «continúa».",
+                }));
+            }
             if code != 0 && !cancelled && !chat.model.entries.iter().any(|e| e.kind == Kind::Error)
             {
                 let detail = stderr.trim();

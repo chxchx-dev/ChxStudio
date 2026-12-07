@@ -28,7 +28,7 @@ impl Source for GitHub {
     fn file(&self, name: &str, to: &Path) -> Result<(), String> {
         let base = super::studio_update::releases_url();
         let url = if self.dev {
-            format!("{base}/download/studio-dev-preview/{name}")
+            format!("{base}/download/{}/{name}", latest_dev_tag()?)
         } else {
             format!("{base}/latest/download/{name}")
         };
@@ -60,6 +60,58 @@ impl Source for GitHub {
             ))
         }
     }
+}
+
+fn latest_dev_tag() -> Result<String, String> {
+    let cache_buster = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let url = format!(
+        "https://raw.githubusercontent.com/chxchx-dev/ChxStudio/vdev/Cargo.toml?t={cache_buster}"
+    );
+    let mut curl = Command::new("curl");
+    curl.env("PATH", super::executable_search::agent_path())
+        .args([
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            &url,
+        ]);
+    let output = curl
+        .output()
+        .map_err(|_| "No se pudo ejecutar curl.".to_owned())?;
+    if !output.status.success() {
+        return Err("No se pudo consultar la rama vdev; revisa tu conexión.".to_owned());
+    }
+    let cargo = String::from_utf8_lossy(&output.stdout);
+    let version = cargo
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "version").then(|| value.trim().trim_matches('"'))
+        })
+        .ok_or("La rama vdev no declara una versión.")?;
+    let fields: Vec<_> = version.split('-').collect();
+    let core = fields.first().copied().unwrap_or_default();
+    let valid_core = core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    if !valid_core
+        || fields.len() != 2
+        || !fields[1].starts_with("dev.")
+        || !fields[1][4..].bytes().all(|byte| byte.is_ascii_digit())
+        || fields[1].len() == 4
+    {
+        return Err("La rama vdev no declara una versión X.Y.Z-dev.N válida.".to_owned());
+    }
+    Ok(format!("dev-{version}"))
 }
 
 #[derive(Debug)]
@@ -182,7 +234,7 @@ pub fn install_dir() -> Result<PathBuf, String> {
 
 /// The installed program answers with the version it should.
 pub fn answers_with(dir: &Path, version: &str) -> bool {
-    run_ok(&dir.join("chxchx-tech"), &["version"]).is_ok_and(|text| text.contains(version))
+    run_ok(&dir.join("chxstudio"), &["version"]).is_ok_and(|text| text.contains(version))
 }
 
 /// Downloads, checks and swaps in the release. `drain` is called right before the swap.
@@ -218,7 +270,7 @@ pub fn apply(
         return Err("No se pudo desempaquetar la actualización.".to_owned());
     }
     let new_bin = find_bin(&unpacked).ok_or("El paquete no trae la carpeta bin/.")?;
-    if !run_ok(&new_bin.join("chxchx-tech"), &["version"])
+    if !run_ok(&new_bin.join("chxstudio"), &["version"])
         .is_ok_and(|text| text.contains(&offer.manifest.version))
     {
         return Err(
@@ -234,7 +286,7 @@ fn find_bin(root: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path().join("bin"))
-        .find(|bin| bin.join("chxchx-tech").is_file())
+        .find(|bin| bin.join("chxstudio").is_file())
 }
 
 fn swap(
@@ -324,7 +376,7 @@ mod tests {
     }
 
     fn script(path: &Path, version: &str) {
-        std::fs::write(path, format!("#!/bin/sh\necho \"chxchx-tech {version}\"\n")).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\necho \"chxstudio {version}\"\n")).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -337,27 +389,27 @@ mod tests {
     fn world(name: &str, new: &str, tamper: bool) -> World {
         let root = std::env::temp_dir().join(format!("chxchx-upd-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let pack = root.join("pack/chxchx-studio-linux/bin");
+        let pack = root.join("pack/chxstudio-linux/bin");
         std::fs::create_dir_all(&pack).unwrap();
-        script(&pack.join("chxchx-tech"), new);
+        script(&pack.join("chxstudio"), new);
         script(&pack.join("chxchx"), new);
         let served = root.join("served");
         std::fs::create_dir_all(&served).unwrap();
-        let archive = served.join("chxchx-studio-ubuntu-x86_64.tar.gz");
+        let archive = served.join("chxstudio-ubuntu-x86_64.tar.gz");
         assert!(
             Command::new("tar")
                 .arg("-czf")
                 .arg(&archive)
                 .arg("-C")
                 .arg(root.join("pack"))
-                .arg("chxchx-studio-linux")
+                .arg("chxstudio-linux")
                 .status()
                 .unwrap()
                 .success()
         );
         let digest = release::sha256_hex(&std::fs::read(&archive).unwrap());
         let manifest = format!(
-            "schema_version=1\nchannel=stable\ntag=v{new}\ncommit={}\nversion={new}\nasset.linux-ubuntu-x86_64=chxchx-studio-ubuntu-x86_64.tar.gz\nsha256.linux-ubuntu-x86_64={digest}\n",
+            "schema_version=1\nchannel=stable\ntag=v{new}\ncommit={}\nversion={new}\nasset.linux-ubuntu-x86_64=chxstudio-ubuntu-x86_64.tar.gz\nsha256.linux-ubuntu-x86_64={digest}\n",
             "a".repeat(40)
         );
         let signing = SigningKey::from_bytes(&[5; 32]);
@@ -372,7 +424,7 @@ mod tests {
         }
         let install = root.join("install");
         std::fs::create_dir_all(&install).unwrap();
-        script(&install.join("chxchx-tech"), "0.6.3");
+        script(&install.join("chxstudio"), "0.6.3");
         script(&install.join("chxchx"), "0.6.3");
         World {
             root,
@@ -400,7 +452,7 @@ mod tests {
         run_update(&w, &answers_with).unwrap();
         assert!(answers_with(&w.root.join("install"), "0.7.0"));
         let kept = run_ok(
-            &w.root.join("install/.update-backup/chxchx-tech"),
+            &w.root.join("install/.update-backup/chxstudio"),
             &["version"],
         )
         .unwrap();

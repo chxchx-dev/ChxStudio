@@ -43,7 +43,7 @@ pub fn is_image(path: &Path) -> bool {
 }
 
 fn staging() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("chxchx-studio-images");
+    let dir = std::env::temp_dir().join("chxstudio-images");
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("No pude preparar la imagen: {error}"))?;
     Ok(dir)
@@ -161,7 +161,7 @@ pub fn from_clipboard() -> Result<Option<Prepared>, String> {
 pub fn discard(prepared: &Prepared) {
     if prepared
         .path
-        .starts_with(std::env::temp_dir().join("chxchx-studio-images"))
+        .starts_with(std::env::temp_dir().join("chxstudio-images"))
     {
         let _ = std::fs::remove_file(&prepared.path);
     }
@@ -203,6 +203,8 @@ mod tests {
         assert!(file.exists(), "the original is left alone");
         discard(&prepared);
         assert!(!prepared.path.exists());
+        // The photo is 18 MB of noise: do not leave it in the temporary folder run after run.
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -47,6 +47,7 @@ pub(super) fn open(state: &mut Dashboard, agent: Agent) -> Task<Message> {
         commands: Vec::new(),
     });
     state.chat.active = state.chat.chats.len() - 1;
+    restore_choices(state);
     let root = state.root.clone();
     let id = agent.id.clone();
     let provider = super::turns::state_provider(agent.provider).to_owned();
@@ -60,6 +61,8 @@ pub(super) fn open(state: &mut Dashboard, agent: Agent) -> Task<Message> {
             jobs::offload(move || -> Prepared {
                 // Looks for the agent-adapter service (Codex, OpenCode) before the first turn.
                 bridge::prepare_native(&agent, &root);
+                #[cfg(feature = "hive")]
+                crate::features::hive::context::refresh(&root);
                 let options = crate::integrations::agent_catalog::options(&agent, &root);
                 let provider_memories =
                     crate::features::explicit_memory::prepare_provider_history(&root);
@@ -169,7 +172,9 @@ pub(super) fn sync(chat: &mut Chat) {
         let wanted = if shown { entry.text.len() } else { 0 };
         let content = || {
             if shown {
-                iced::widget::markdown::Content::parse(&entry.text)
+                iced::widget::markdown::Content::parse(&crate::features::chat_links::linkify(
+                    &entry.text,
+                ))
             } else {
                 iced::widget::markdown::Content::new()
             }
@@ -181,7 +186,8 @@ pub(super) fn sync(chat: &mut Chat) {
                 if shown
                     && cached.0 > 0
                     && cached.0 < wanted
-                    && entry.text.is_char_boundary(cached.0) =>
+                    && entry.text.is_char_boundary(cached.0)
+                    && !touches_a_link(&entry.text, cached.0) =>
             {
                 cached.1.push_str(&entry.text[cached.0..]);
                 cached.0 = wanted;
@@ -190,4 +196,29 @@ pub(super) fn sync(chat: &mut Chat) {
             None => chat.rendered.push((wanted, content())),
         }
     }
+}
+
+/// Whether the part of a message after `from`, or the end of what was already parsed, holds a link:
+/// links are made clickable over the whole text, so a link being written is parsed again from the start.
+pub(super) fn touches_a_link(text: &str, from: usize) -> bool {
+    let mut start = from.saturating_sub(300);
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    text[start..].contains("http")
+}
+
+/// Applies what the person chose last time in this agent's chat: model, effort, access
+/// (full access included) and network.
+fn restore_choices(state: &mut Dashboard) {
+    let Some(chat) = state.chat.chats.last_mut() else {
+        return;
+    };
+    let Some(choices) = state.session.session().chats.get(&chat.agent.id).cloned() else {
+        return;
+    };
+    chat.mode = choices.mode;
+    chat.network = choices.network;
+    chat.model_id = choices.model;
+    chat.effort = choices.effort;
 }

@@ -16,7 +16,7 @@ Thumbs.db
 .env.*
 !.env.example
 
-# Contexto generado por ChxChx en proyectos preparados. El AGENTS.md y
+# Contexto generado por ChxStudio en proyectos preparados. El AGENTS.md y
 # CLAUDE.md propios de este repositorio ya están versionados y no se eliminan.
 **/.ai/
 **/.serena/
@@ -34,6 +34,8 @@ Thumbs.db
 !/.ai/adr/0006-opt-in-project-ci-and-deployment-boundary.md
 !/.ai/adr/0008-studio-first-editor.md
 !/.ai/adr/0009-visual-agent-chat.md
+!/.ai/adr/0018-official-extensions-and-sqlite.md
+!/.ai/adr/0019-multi-node-coordination.md
 !/.ai/RUST-MIGRATION.md
 !/.ai/RUST-CAPABILITY-MATRIX.md
 !/.ai/PERFORMANCE-BASELINE.md
@@ -84,7 +86,7 @@ Thumbs.db
 **/secrets/
 **/credentials/
 
-# Mods instalados por `chxchx-tech mod apply` (se regeneran en cada PC; no se versionan).
+# Mods instalados por `chxstudio mod apply` (se regeneran en cada PC; no se versionan).
 /.claude/skills/
 /.agents/skills/
 

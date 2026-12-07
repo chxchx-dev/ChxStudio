@@ -5,7 +5,13 @@ use super::*;
 use iced::widget::{column, opaque, stack};
 
 pub(super) fn view(state: &Dashboard) -> Element<'_, Message> {
-    let center = panes::view(state);
+    let center = if let Some(merge) = git::merge::view(state) {
+        merge
+    } else if state.editor.explorer && hive::takes_center(state) {
+        hive::board_view(state)
+    } else {
+        panes::view(state)
+    };
     let mut work = row![chrome::activity_rail(state)].height(Fill);
     if state.editor.explorer {
         work = work
@@ -15,6 +21,7 @@ pub(super) fn view(state: &Dashboard) -> Element<'_, Message> {
                 shell::Side::Git => git_view::view(state),
                 shell::Side::Agents => agents::view(state),
                 shell::Side::Workspace => workspace::view(state),
+                shell::Side::Hive => hive::view(state),
             })
             .push(shell::splitter(state, Split::Explorer));
     }

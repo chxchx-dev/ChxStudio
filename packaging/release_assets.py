@@ -4,12 +4,11 @@
 Used by CI for every channel:
 
 * ``stable``: a ``vX.Y.Z`` tag. The tag must match the version in ``Cargo.toml``.
-* ``dev``:    the rolling ``studio-dev-preview`` from the ``dev`` branch.
+* ``dev``:    the immutable ``dev-X.Y.Z-dev.N`` release from the ``vdev`` branch.
 * ``ci``:     a throw-away staging used by the installer smoke tests.
 
 The manifest (``studio-manifest.txt``) is what the installers trust: it lists each
-package with its SHA-256, the commit, the version and the channel. The dev channel
-also keeps publishing ``studio-preview.txt``, the name older installers read.
+package with its SHA-256, the commit, the version and the channel.
 """
 
 from __future__ import annotations
@@ -27,26 +26,25 @@ from pathlib import Path
 
 MANIFEST_SCHEMA = 1
 MANIFEST_NAME = "studio-manifest.txt"
-LEGACY_MANIFEST_NAME = "studio-preview.txt"
-DEV_TAG = "studio-dev-preview"
+DEV_VERSION = re.compile(r"\d+\.\d+\.\d+-dev\.\d+")
 
 # platform key -> (directory of the downloaded artifact, glob inside it, published name)
 PACKAGES = {
-    "linux-ubuntu-x86_64": ("linux-ubuntu-x86_64", "*.tar.gz", "chxchx-studio-ubuntu-x86_64.tar.gz"),
-    "linux-fedora-x86_64": ("linux-fedora-x86_64", "*.tar.gz", "chxchx-studio-fedora-x86_64.tar.gz"),
-    "linux-installer-x86_64": ("linux-installer-x86_64", "*.tar.gz", "chxchx-installer-linux-x86_64.tar.gz"),
-    "windows-x86_64": ("windows-x86_64", "*.zip", "chxchx-studio-windows-x86_64.zip"),
-    "windows-setup": ("windows-x86_64", "*-setup.exe", "chxchx-studio-windows-x86_64-setup.exe"),
-    "windows-msi": ("windows-msi", "*.msi", "chxchx-studio-windows-x86_64.msi"),
-    "windows-arm64": ("windows-arm64", "*.zip", "chxchx-studio-windows-arm64.zip"),
-    "macos-arm64": ("macos-arm64", "*.dmg", "chxchx-studio-macos-arm64.dmg"),
-    "macos-x86_64": ("macos-x86_64", "*.dmg", "chxchx-studio-macos-x86_64.dmg"),
-    "macos-installer-arm64": ("macos-installer-arm64", "*.dmg", "chxchx-installer-macos-arm64.dmg"),
-    "macos-installer-x86_64": ("macos-installer-x86_64", "*.dmg", "chxchx-installer-macos-x86_64.dmg"),
-    "required-tools-linux-x86_64": ("required-tools-linux-x86_64", "*.tar.gz", "chxchx-required-tools-linux-x86_64.tar.gz"),
-    "required-tools-windows-x86_64": ("required-tools-windows-x86_64", "*.zip", "chxchx-required-tools-windows-x86_64.zip"),
-    "required-tools-macos-arm64": ("required-tools-macos-arm64", "*.tar.gz", "chxchx-required-tools-macos-arm64.tar.gz"),
-    "required-tools-macos-x86_64": ("required-tools-macos-x86_64", "*.tar.gz", "chxchx-required-tools-macos-x86_64.tar.gz"),
+    "linux-ubuntu-x86_64": ("linux-ubuntu-x86_64", "*.tar.gz", "chxstudio-ubuntu-x86_64.tar.gz"),
+    "linux-fedora-x86_64": ("linux-fedora-x86_64", "*.tar.gz", "chxstudio-fedora-x86_64.tar.gz"),
+    "linux-installer-x86_64": ("linux-installer-x86_64", "*.tar.gz", "chxstudio-installer-linux-x86_64.tar.gz"),
+    "windows-x86_64": ("windows-x86_64", "*.zip", "chxstudio-windows-x86_64.zip"),
+    "windows-setup": ("windows-x86_64", "*-setup.exe", "chxstudio-windows-x86_64-setup.exe"),
+    "windows-msi": ("windows-msi", "*.msi", "chxstudio-windows-x86_64.msi"),
+    "windows-arm64": ("windows-arm64", "*.zip", "chxstudio-windows-arm64.zip"),
+    "macos-arm64": ("macos-arm64", "*.dmg", "chxstudio-macos-arm64.dmg"),
+    "macos-x86_64": ("macos-x86_64", "*.dmg", "chxstudio-macos-x86_64.dmg"),
+    "macos-installer-arm64": ("macos-installer-arm64", "*.dmg", "chxstudio-installer-macos-arm64.dmg"),
+    "macos-installer-x86_64": ("macos-installer-x86_64", "*.dmg", "chxstudio-installer-macos-x86_64.dmg"),
+    "required-tools-linux-x86_64": ("required-tools-linux-x86_64", "*.tar.gz", "chxstudio-required-tools-linux-x86_64.tar.gz"),
+    "required-tools-windows-x86_64": ("required-tools-windows-x86_64", "*.zip", "chxstudio-required-tools-windows-x86_64.zip"),
+    "required-tools-macos-arm64": ("required-tools-macos-arm64", "*.tar.gz", "chxstudio-required-tools-macos-arm64.tar.gz"),
+    "required-tools-macos-x86_64": ("required-tools-macos-x86_64", "*.tar.gz", "chxstudio-required-tools-macos-x86_64.tar.gz"),
 }
 # Included only when its artifact was downloaded: the native ARM64 build is not required for a release.
 OPTIONAL_PACKAGES = {"windows-arm64"}
@@ -111,8 +109,11 @@ def stage(
     version = project_version(root)
     if channel == "stable":
         check_tag(tag, version)
-    elif channel == "dev" and tag != DEV_TAG:
-        raise ReleaseError(f"El canal dev usa el tag {DEV_TAG}.")
+    elif channel == "dev":
+        if not DEV_VERSION.fullmatch(version):
+            raise ReleaseError(f"La versión de desarrollo debe tener la forma X.Y.Z-dev.N; Cargo.toml dice {version}.")
+        if tag != f"dev-{version}":
+            raise ReleaseError(f"El tag de desarrollo debe ser dev-{version}.")
 
     output.mkdir(parents=True, exist_ok=True)
     files: dict[str, str] = {}
@@ -145,8 +146,6 @@ def stage(
         checksums.append(f"{digest}  {name}")
     manifest = output / MANIFEST_NAME
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if channel == "dev":
-        shutil.copy2(manifest, output / LEGACY_MANIFEST_NAME)
     (output / "SHA256SUMS").write_text("\n".join(sorted(checksums, key=lambda row: row.split()[1])) + "\n", encoding="utf-8")
     return manifest
 

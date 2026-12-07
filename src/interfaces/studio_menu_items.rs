@@ -327,6 +327,11 @@ pub(super) fn entries(menu: Menu, state: &Dashboard) -> Vec<Entry> {
                 Message::Shell(ShellEvent::Dock(DockTab::Terminal)),
             ),
             item(
+                "Nueva terminal",
+                key(keymap::Action::NewTerminal),
+                Message::Terminal(terminal::Event::Open),
+            ),
+            item(
                 "Actividad",
                 "",
                 Message::Shell(ShellEvent::Dock(DockTab::Activity)),
@@ -491,11 +496,7 @@ pub(super) fn entries(menu: Menu, state: &Dashboard) -> Vec<Entry> {
                 "",
                 Message::Update(update::Event::Open),
             ),
-            item(
-                "Acerca de ChxChx Studio",
-                "",
-                Message::Shell(ShellEvent::About),
-            ),
+            item("Acerca de ChxStudio", "", Message::Shell(ShellEvent::About)),
         ],
     }
 }

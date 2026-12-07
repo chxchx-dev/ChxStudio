@@ -2,11 +2,13 @@
 
 pub mod features {
     pub mod agent_launch;
+    pub mod agent_limits;
     pub mod agents;
     pub mod catalog;
     pub mod catalog_view;
     pub mod chat_handoff;
     pub mod chat_journal;
+    pub mod chat_links;
     pub mod chat_model;
     pub mod chat_state;
     pub mod connection;
@@ -16,10 +18,14 @@ pub mod features {
     pub mod error_cache;
     pub mod explicit_memory;
     pub mod explicit_memory_prune;
+    pub mod extensions;
     pub mod git;
+    #[cfg(feature = "hive")]
+    pub mod hive;
     pub mod identity;
     pub mod jobs;
     pub mod manager;
+    pub mod mcp_auto;
     pub mod mcp_connectors;
     pub mod mcp_connectors_plan;
     pub mod mcp_diagnostics;
@@ -35,6 +41,7 @@ pub mod features {
     pub mod project_changes;
     pub mod project_config;
     pub mod project_config_migrations;
+    pub mod project_config_path;
     pub mod project_config_template;
     pub mod project_detection;
     pub mod project_files;

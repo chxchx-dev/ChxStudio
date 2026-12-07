@@ -17,6 +17,8 @@ pub(super) enum Side {
     Git,
     Agents,
     Workspace,
+    /// Colmena (ADR 0018); only reachable while the extension is on.
+    Hive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +174,7 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
         }
         Event::About => {
             state.message = format!(
-                "ChxChx Studio {} · interfaz nativa en Rust (Iced), sin navegador embebido.",
+                "ChxStudio {} · interfaz nativa en Rust (Iced), sin navegador embebido.",
                 env!("CARGO_PKG_VERSION")
             );
         }
@@ -194,6 +196,7 @@ fn show_side(state: &mut Dashboard, side: Side) -> Task<Message> {
         Side::Search => iced::widget::operation::focus(search::INPUT),
         Side::Git => git::refresh(state),
         Side::Agents => agents::refresh(state),
+        Side::Hive => hive::refresh(state),
         _ => Task::none(),
     }
 }
@@ -342,6 +345,7 @@ fn shortcut(
     Some(match action {
         Action::ToggleSidebar => Message::Shell(Event::ToggleSide(Side::Explorer)),
         Action::ToggleDock => Message::Shell(Event::ToggleDock),
+        Action::NewTerminal => Message::Terminal(terminal::Event::Open),
         Action::SearchProject => Message::Shell(Event::ShowSide(Side::Search)),
         Action::Save => Message::Editor(editor::Event::Save),
         Action::CloseTab => Message::Editor(editor::Event::CloseCurrent),

@@ -8,11 +8,13 @@ type DiffJob = Box<dyn FnOnce(&Repository) -> Result<String, GitFailure> + Send>
 pub(in crate::interfaces::studio) fn init(state: &mut Dashboard) -> Task<Message> {
     let (project, trusted) = (state.root.clone(), trusted(state));
     state.git.busy = Some("Creando el repositorio…");
+    state.git.epoch += 1;
     jobs::run(
         state,
         move || Repository::init(&project, trusted),
         |state, result| {
             state.git.busy = None;
+            state.git.epoch += 1;
             match result {
                 Ok(_) => say(state, true, "Repositorio Git creado."),
                 Err(failure) => say(state, false, failure.message),
@@ -48,6 +50,20 @@ pub(in crate::interfaces::studio) fn unstage(
 }
 
 pub(in crate::interfaces::studio) fn commit(state: &mut Dashboard, all: bool) -> Task<Message> {
+    if state.git.merge
+        || state
+            .git
+            .status
+            .as_ref()
+            .is_some_and(|status| !status.conflicts().is_empty())
+    {
+        say(
+            state,
+            false,
+            "Resuelve los conflictos y usa «Finalizar fusión» para guardar el merge.",
+        );
+        return Task::none();
+    }
     // Nothing prepared (for example with Ctrl+Enter): save every change.
     let all = all
         || state
@@ -67,11 +83,13 @@ pub(in crate::interfaces::studio) fn commit(state: &mut Dashboard, all: bool) ->
         return Task::none();
     }
     state.git.busy = Some("Guardando…");
+    state.git.epoch += 1;
     jobs::run(
         state,
         move || repo.commit(&message, all),
         |state, result| {
             state.git.busy = None;
+            state.git.epoch += 1;
             match result {
                 Ok(text) => {
                     state.git.commit_box = iced::widget::text_editor::Content::new();
@@ -180,6 +198,24 @@ pub(in crate::interfaces::studio) fn confirmed(state: &mut Dashboard) -> Task<Me
             })
         }),
         git::Confirm::Push => push(state, false),
+        git::Confirm::MergeBranch {
+            source,
+            remote,
+            destination,
+        } => {
+            if state.editor.saving || state.editor.tabs.iter().any(|tab| tab.dirty) {
+                say(
+                    state,
+                    false,
+                    "Guarda las pestañas del editor antes de fusionar.",
+                );
+                return Task::none();
+            }
+            state.git.tab = git::Tab::Changes;
+            act(state, "Preparando la fusión…", move |repo| {
+                repo.merge_branch(&source, remote, &destination)
+            })
+        }
         git::Confirm::PullMerge => pull(state, PullMode::Merge),
         git::Confirm::DeleteBranch(name) => act(state, "Eliminando la rama…", move |repo| {
             // An unmerged branch needs an explicit decision; never force it silently.
@@ -194,6 +230,10 @@ pub(in crate::interfaces::studio) fn confirmed(state: &mut Dashboard) -> Task<Me
             repo.stash_drop(index)
         }),
         git::Confirm::AbortMerge => {
+            if state.git.resolution.is_some() {
+                say(state, false, "Cierra primero el editor de fusión.");
+                return Task::none();
+            }
             act(state, "Cancelando la fusión…", |repo| repo.abort_merge())
         }
     }

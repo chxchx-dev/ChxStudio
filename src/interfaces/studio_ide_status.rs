@@ -47,10 +47,14 @@ fn agents_segment(state: &Dashboard) -> Element<'_, Message> {
         (None, true, _) => (design::muted(), format!("Agentes {available}/{total}")),
     };
     styles::tip(
-        button(segment("sparkle", tint, label))
-            .padding([0, 4])
-            .style(styles::ghost(false))
-            .on_press(Message::Shell(shell::Event::ShowSide(shell::Side::Agents))),
+        button(segment(
+            "sparkle",
+            tint,
+            brand::white_label().unwrap_or(label),
+        ))
+        .padding([0, 4])
+        .style(styles::ghost(false))
+        .on_press(Message::Shell(shell::Event::ShowSide(shell::Side::Agents))),
         "Abrir el panel de agentes",
         iced::widget::tooltip::Position::Top,
     )
@@ -62,7 +66,7 @@ pub(super) fn status_bar(state: &Dashboard) -> Element<'_, Message> {
     let brand = container(
         row![
             brand::mark(13.0),
-            text("ChxChx").size(11).font(design::UI_BOLD)
+            text("ChxStudio").size(11).font(design::UI_BOLD)
         ]
         .spacing(6)
         .align_y(iced::Center),

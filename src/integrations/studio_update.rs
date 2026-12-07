@@ -1,9 +1,4 @@
-//! Studio's own updates: tells the person when a newer release is published and opens its page.
-//!
-//! The product is installed by its installers (and the MSI, DMG and archives of each release), so
-//! this does not replace binaries itself: it reads which release is the latest and sends the
-//! person to it. The latest release is the one `releases/latest` redirects to, read with the
-//! system's `curl` (HTTPS only, short timeout), so no account, token or API quota is involved.
+//! Checks the latest stable release and opens its platform installer or release notes.
 use super::chat_bridge::run_short;
 use super::executable_search::agent_path;
 use std::cmp::Ordering;
@@ -73,8 +68,33 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
             (true, false) => true,
             (false, true) => false,
             (true, true) => false,
-            (false, false) => a_pre > b_pre,
+            (false, false) => pre_release_newer(&a_pre, &b_pre),
         },
+    }
+}
+
+/// Orders pre-release suffixes the way semver does: dot-separated fields, numbers compared as
+/// numbers (`dev.10` is newer than `dev.9`) and a numeric field older than a textual one.
+fn pre_release_newer(latest: &str, current: &str) -> bool {
+    let mut a = latest.split('.');
+    let mut b = current.split('.');
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return false,
+            (Some(_), None) => return true,
+            (None, Some(_)) => return false,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order == Ordering::Greater;
+                }
+            }
+        }
     }
 }
 
@@ -83,12 +103,20 @@ pub fn check_with(
     current: &str,
     latest_tag: impl FnOnce() -> Result<String, String>,
 ) -> Result<Info, String> {
+    check_with_releases_url(current, latest_tag, releases_url())
+}
+
+fn check_with_releases_url(
+    current: &str,
+    latest_tag: impl FnOnce() -> Result<String, String>,
+    base_url: String,
+) -> Result<Info, String> {
     let tag = latest_tag()?;
     let latest = tag.trim_start_matches('v').to_owned();
     Ok(Info {
         current: current.to_owned(),
         available: is_newer(&latest, current),
-        url: format!("{}/tag/{tag}", releases_url()),
+        url: format!("{base_url}/tag/{tag}"),
         latest,
     })
 }
@@ -130,31 +158,47 @@ pub fn check() -> Result<Info, String> {
     check_with(env!("CARGO_PKG_VERSION"), latest_tag)
 }
 
-/// Opens the release page in the person's browser. Only pages of this project's releases open.
-pub fn open_download(info: &Info) -> Result<(), String> {
-    if !info.url.starts_with(&format!("{}/", releases_url())) {
-        return Err("La dirección de la descarga no es de los releases del proyecto.".to_owned());
+/// Installer asset names match packaging/release_assets.py.
+fn installer_asset(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("windows", "x86_64") => Some("chxstudio-windows-x86_64.msi"),
+        ("macos", "aarch64") => Some("chxstudio-installer-macos-arm64.dmg"),
+        ("macos", "x86_64") => Some("chxstudio-installer-macos-x86_64.dmg"),
+        ("linux", "x86_64") => Some("chxstudio-installer-linux-x86_64.tar.gz"),
+        _ => None,
     }
-    let mut opener = if cfg!(target_os = "macos") {
-        Command::new("open")
-    } else if cfg!(windows) {
-        let mut command = Command::new("rundll32");
-        command.arg("url.dll,FileProtocolHandler");
-        command
+}
+
+pub fn has_installer() -> bool {
+    installer_asset(std::env::consts::OS, std::env::consts::ARCH).is_some()
+}
+
+fn release_tag<'a>(base: &str, url: &'a str) -> Result<&'a str, String> {
+    url.strip_prefix(&format!("{base}/tag/"))
+        .filter(|tag| parse_tag(url).is_ok_and(|parsed| parsed == *tag) && parts(tag).is_some())
+        .ok_or_else(|| "La dirección de la descarga no es de los releases del proyecto.".into())
+}
+
+fn installer_url(base: &str, url: &str, os: &str, arch: &str) -> Result<String, String> {
+    let tag = release_tag(base, url)?;
+    let asset = installer_asset(os, arch).ok_or("No hay un instalador para esta plataforma.")?;
+    Ok(format!("{base}/download/{tag}/{asset}"))
+}
+
+pub fn open_download(info: &Info, installer: bool) -> Result<(), String> {
+    let base = releases_url();
+    let url = if installer {
+        installer_url(
+            &base,
+            &info.url,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        )?
     } else {
-        Command::new("xdg-open")
+        release_tag(&base, &info.url)?;
+        info.url.clone()
     };
-    opener
-        .arg(&info.url)
-        .env("PATH", agent_path())
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| {
-            format!(
-                "No pude abrir el navegador: {error}. Abre {} a mano.",
-                info.url
-            )
-        })
+    super::system_open::open_url(&url)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_NAME: &str = "CHXCHX";
 pub const DEFAULT_TAGLINE: &str = "control plane local para proyectos con agentes de IA";
-/// The accent of the ChxChx brand, when the person has not picked another.
+/// The accent of the ChxStudio brand, when the person has not picked another.
 pub const DEFAULT_ACCENT: &str = "#00d9ff";
 /// Longest name that still reads on a phone once drawn in block letters.
 pub const MAX_NAME: usize = 12;
@@ -28,6 +28,9 @@ pub struct Identity {
     /// the device (light or dark) instead.
     pub web_theme: String,
     pub avatar_rev: Option<u64>,
+    /// Optional presentation name for the desktop assistant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub white_label: Option<String>,
 }
 
 impl Default for Identity {
@@ -37,6 +40,7 @@ impl Default for Identity {
             tagline: DEFAULT_TAGLINE.to_owned(),
             web_theme: "studio".to_owned(),
             avatar_rev: None,
+            white_label: None,
         }
     }
 }
@@ -72,6 +76,10 @@ impl Identity {
                 "studio".to_owned()
             },
             avatar_rev: self.avatar_rev,
+            white_label: self
+                .white_label
+                .as_deref()
+                .and_then(|name| normalize_white_label(name).ok()),
         }
     }
 
@@ -91,6 +99,15 @@ impl Identity {
             revision: String::new(),
         }
     }
+}
+
+/// Keeps the chosen spelling for plain text labels in Studio.
+pub fn normalize_white_label(input: &str) -> Result<String, String> {
+    let name = input.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Err("Escribe un nombre de 1 a 40 caracteres, en una sola línea.".into());
+    }
+    Ok(name.to_owned())
 }
 
 /// Upper case, letters, digits, spaces, `-` and `.`; between 1 and [`MAX_NAME`] characters.
@@ -662,7 +679,7 @@ const fn theme(
 pub const WEB_THEMES: &[WebTheme] = &[
     theme(
         "chxchx",
-        "ChxChx Oscuro",
+        "ChxStudio Oscuro",
         true,
         [
             0x070B14, 0x0D1524, 0x121C2E, 0x1C2940, 0xE6EDF7, 0x8FA1BC, 0x22D3FF, 0x3DD68C,
@@ -995,6 +1012,7 @@ mod tests {
             tagline: "a\u{7}b".to_owned(),
             web_theme: "rojo".to_owned(),
             avatar_rev: Some(3),
+            white_label: None,
         };
         let clean = broken.sanitized();
         assert_eq!(clean.name, DEFAULT_NAME);
