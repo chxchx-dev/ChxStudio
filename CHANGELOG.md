@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5-dev.2 — versión experimental
+
+- **Pruebas de instalación:** la expectativa de versión del comando compartido ahora incluye el sufijo prerelease `-dev.1`.
+
 ## 0.7.5-dev.1 — canal de desarrollo (no estable)
 
 - **Canales separados:** `main` publica estable (`vX.Y.Z`), `dev` integra cambios y `vdev` publica builds experimentales con tags permanentes `dev-X.Y.Z-dev.N`. Los instaladores y el actualizador consultan la versión declarada por `vdev`; ya no se mueve un tag para encontrar el build más reciente.

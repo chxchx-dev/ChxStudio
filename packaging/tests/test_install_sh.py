@@ -93,7 +93,7 @@ def test_the_dev_preview_installs_next_to_stable_without_touching_it(box, make_r
     assert (box.home / ".local/opt/chxstudio/stable-0.5.0/bin/chxstudio-gui").is_file()
     assert "chxstudio 0.5.0" in box.command("chxstudio-gui").stdout and "chxstudio 0.5.1" in box.command("chxstudio-dev").stdout
     assert "Name=ChxStudio Dev\n" in (box.home / ".local/share/applications/chxstudio-dev.desktop").read_text()
-    assert box.command("chxstudio").stdout.startswith("chxstudio 0.5.1 ")  # the command follows the latest install
+    assert box.command("chxstudio").stdout.startswith("chxstudio 0.5.1-dev.1 ")  # the command follows the latest install
 
 
 def test_a_tampered_download_is_rejected_before_anything_is_installed(box, make_release) -> None:
