@@ -28,7 +28,10 @@ impl Source for GitHub {
     fn file(&self, name: &str, to: &Path) -> Result<(), String> {
         let base = super::studio_update::releases_url();
         let url = if self.dev {
-            format!("{base}/download/{}/{name}", latest_dev_tag()?)
+            format!(
+                "{base}/download/{}/{name}",
+                super::studio_update::latest_dev_tag()?
+            )
         } else {
             format!("{base}/latest/download/{name}")
         };
@@ -60,58 +63,6 @@ impl Source for GitHub {
             ))
         }
     }
-}
-
-fn latest_dev_tag() -> Result<String, String> {
-    let cache_buster = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let url = format!(
-        "https://raw.githubusercontent.com/chxchx-dev/ChxStudio/vdev/Cargo.toml?t={cache_buster}"
-    );
-    let mut curl = Command::new("curl");
-    curl.env("PATH", super::executable_search::agent_path())
-        .args([
-            "--fail",
-            "--location",
-            "--silent",
-            "--show-error",
-            "--proto",
-            "=https",
-            "--max-time",
-            "15",
-            &url,
-        ]);
-    let output = curl
-        .output()
-        .map_err(|_| "No se pudo ejecutar curl.".to_owned())?;
-    if !output.status.success() {
-        return Err("No se pudo consultar la rama vdev; revisa tu conexión.".to_owned());
-    }
-    let cargo = String::from_utf8_lossy(&output.stdout);
-    let version = cargo
-        .lines()
-        .find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "version").then(|| value.trim().trim_matches('"'))
-        })
-        .ok_or("La rama vdev no declara una versión.")?;
-    let fields: Vec<_> = version.split('-').collect();
-    let core = fields.first().copied().unwrap_or_default();
-    let valid_core = core.split('.').count() == 3
-        && core
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
-    if !valid_core
-        || fields.len() != 2
-        || !fields[1].starts_with("dev.")
-        || !fields[1][4..].bytes().all(|byte| byte.is_ascii_digit())
-        || fields[1].len() == 4
-    {
-        return Err("La rama vdev no declara una versión X.Y.Z-dev.N válida.".to_owned());
-    }
-    Ok(format!("dev-{version}"))
 }
 
 #[derive(Debug)]

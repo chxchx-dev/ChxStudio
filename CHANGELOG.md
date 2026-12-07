@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5-dev.4 — actualización desde Studio
+
+- **Actualizaciones por canal:** Studio reconoce si fue instalado como stable o dev. El canal dev consulta el tag permanente que indica `vdev/Cargo.toml`, muestra esa versión en el diálogo y descarga el instalador desde el tag; stable sigue consultando `latest`.
+
 ## 0.7.5-dev.3 — versión experimental
 
 - **Paquete de Windows:** la verificación acepta la versión prerelease completa que Rust incrusta en los metadatos del ejecutable.

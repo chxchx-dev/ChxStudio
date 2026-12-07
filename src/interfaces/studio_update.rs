@@ -98,7 +98,7 @@ pub(super) fn dialog(state: &Dashboard) -> Option<Element<'_, Message>> {
                 "refresh",
                 design::accent(),
                 "Buscando actualizaciones…",
-                "Consultando la última versión estable.".into(),
+                "Consultando la versión correspondiente a este canal.".into(),
                 Space::new().into(),
             ),
             Phase::UpToDate(info) => (
@@ -113,9 +113,15 @@ pub(super) fn dialog(state: &Dashboard) -> Option<Element<'_, Message>> {
                 design::accent(),
                 "Hay una versión nueva",
                 format!(
-                    "Tienes {} y está disponible {}. Abre el instalador descargado y sigue sus pasos para actualizar.",
+                    "Tienes {} y está disponible {}{}{}. Abre el instalador descargado y sigue sus pasos para actualizar.",
                     version(info),
-                    info.latest
+                    if info.dev_channel {
+                        "la versión experimental "
+                    } else {
+                        "la versión "
+                    },
+                    info.latest,
+                    if info.dev_channel { " (vdev)" } else { "" }
                 ),
                 row![
                     close(),
@@ -169,6 +175,7 @@ mod tests {
             current: "0.6.3".into(),
             latest: "0.7.0".into(),
             available: true,
+            dev_channel: false,
             url: "https://github.com/chxchx-dev-hp/x/releases/tag/v0.7.0".into(),
         }
     }
