@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5-dev.3 — versión experimental
+
+- **Paquete de Windows:** la verificación acepta la versión prerelease completa que Rust incrusta en los metadatos del ejecutable.
+
 ## 0.7.5-dev.2 — versión experimental
 
 - **Pruebas de instalación:** la expectativa de versión del comando compartido ahora incluye el sufijo prerelease `-dev.1`.
