@@ -226,7 +226,8 @@ cargo run --release --features visual-installer --bin chxstudio-installer
 
 ## Actualizaciones
 
-**Ayuda → Buscar actualizaciones…** consulta la última versión estable. **Descargar instalador** abre
+**Ayuda → Buscar actualizaciones…** consulta el canal de la instalación: stable consulta la última
+versión estable y dev consulta la última versión experimental publicada desde `vdev`. **Descargar instalador** abre
 la descarga de tu plataforma en el navegador. Abre el archivo descargado para actualizar y usa
 **Notas de la versión** para consultar los cambios. El MSI actualiza una instalación MSI del mismo
 canal y conserva los datos del usuario. Si instalaste Windows mediante `install.ps1`, sigue usando
