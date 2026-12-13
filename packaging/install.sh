@@ -28,6 +28,7 @@ Uso: install.sh [opciones]
   --version X.Y.Z        Instala esa versión estable (no combina con --channel dev).
   --update               Exige una instalación previa y la actualiza.
   --uninstall            Quita ChxStudio, pero conserva uv, Basic Memory y Serena, tus datos y tus proyectos.
+                         Con --channel stable|dev quita solo ese canal; sin él, quita ambos.
   --dry-run              Descarga y verifica, o lista lo que quitaría, sin cambiar nada.
   --no-deps              No instala bibliotecas gráficas del sistema (Linux).
   -h, --help             Muestra esta ayuda.
@@ -35,6 +36,7 @@ USAGE
 }
 
 CHANNEL="stable"
+CHANNEL_GIVEN=false
 VERSION=""
 DRY_RUN=false
 UPDATE_ONLY=false
@@ -49,8 +51,8 @@ while [[ $# -gt 0 ]]; do
     --cli-only) fail "--cli-only ya no existe: el paquete completo trae los comandos chxstudio y chxchx. Instálalo sin esa opción." ;;
     --no-deps) INSTALL_DEPS=false ;;
     --print-urls) PRINT_URLS=true ;;
-    --channel=*) CHANNEL="${1#*=}" ;;
-    --channel) [[ $# -ge 2 ]] || fail "--channel necesita un valor (stable o dev)."; CHANNEL="$2"; shift ;;
+    --channel=*) CHANNEL="${1#*=}"; CHANNEL_GIVEN=true ;;
+    --channel) [[ $# -ge 2 ]] || fail "--channel necesita un valor (stable o dev)."; CHANNEL="$2"; CHANNEL_GIVEN=true; shift ;;
     --version=*) VERSION="${1#*=}" ;;
     --version) [[ $# -ge 2 ]] || fail "--version necesita un valor (X.Y.Z)."; VERSION="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -190,15 +192,19 @@ remove_path() {
 }
 
 # Lanzadores, comandos y entradas del menú que instaló ChxStudio. Solo archivos con marca.
+# SCOPE: all (ambos canales), stable o dev. Los shims del CLI dev terminan en -dev-cli.
 remove_managed_commands() {
-  local link shim
+  local scope="${1:-all}" link shim
   for link in "$LOCAL_BIN/chxstudio-gui" "$LOCAL_BIN/chxstudio-dev"; do
+    [[ "$scope" == all || ( "$scope" == stable && "$link" == */chxstudio-gui ) || ( "$scope" == dev && "$link" == */chxstudio-dev ) ]] || continue
     if is_managed_file "$link" CHXSTUDIO_STUDIO_LAUNCHER CHXSTUDIO_STUDIO_DEV_LAUNCHER; then remove_path "$link"; fi
   done
   for shim in "$LOCAL_BIN"/chxstudio*; do
+    [[ "$scope" == all || ( "$scope" == dev && "$shim" == *-dev-cli ) || ( "$scope" == stable && "$shim" != *-dev-cli ) ]] || continue
     if is_managed_file "$shim" CHXSTUDIO_CLI_SHIM; then remove_path "$shim"; fi
   done
   for link in "$DATA_HOME/applications/chxstudio.desktop" "$DATA_HOME/applications/chxstudio-dev.desktop"; do
+    [[ "$scope" == all || ( "$scope" == stable && "$link" == */chxstudio.desktop ) || ( "$scope" == dev && "$link" == */chxstudio-dev.desktop ) ]] || continue
     if is_managed_file "$link" CHXSTUDIO_STUDIO_DESKTOP; then remove_path "$link"; fi
   done
 }
@@ -218,28 +224,35 @@ remove_legacy_commands() {
 }
 
 do_uninstall() {
-  local parent dir link
+  local parent dir link scope="all" glob="*" mac_glob="ChxStudio*-*.app" mac_links=("$MAC_APPS/ChxStudio.app" "$MAC_APPS/ChxStudio Dev.app")
+  if [[ "$CHANNEL_GIVEN" == true ]]; then
+    scope="$CHANNEL"; glob="${CHANNEL}-*"
+    if [[ "$CHANNEL" == dev ]]; then mac_glob="ChxStudio Dev-*.app"; mac_links=("$MAC_APPS/ChxStudio Dev.app")
+    else mac_glob="ChxStudio-*.app"; mac_links=("$MAC_APPS/ChxStudio.app"); fi
+  fi
   # Solo carpetas con el marcador de ChxStudio, nunca enlaces ni rutas ajenas.
+  # Con un canal explícito no se tocan las carpetas de versiones anteriores a ChxStudio.
   for parent in "$OPT_STUDIO" "$OPT_STUDIO_LEGACY" "$OPT_CLI"; do
     [[ -d "$parent" && ! -L "$parent" ]] || continue
-    for dir in "$parent"/*; do
+    [[ "$scope" == all || "$parent" == "$OPT_STUDIO" ]] || continue
+    for dir in "$parent"/$glob; do
       [[ -d "$dir" && ! -L "$dir" && -f "$dir/.chxchx-managed" ]] && remove_path "$dir"
     done
   done
   if [[ -d "$MAC_APPS" ]]; then
-    for dir in "$MAC_APPS"/ChxStudio*-*.app; do
+    for dir in "$MAC_APPS"/$mac_glob; do
       [[ -d "$dir" && ! -L "$dir" && -f "$dir/.chxchx-managed" ]] && remove_path "$dir"
     done
-    for link in "$MAC_APPS/ChxStudio.app" "$MAC_APPS/ChxStudio Dev.app"; do
+    for link in "${mac_links[@]}"; do
       [[ -L "$link" ]] || continue
       case "$(readlink "$link")" in "$MAC_APPS"/ChxStudio*-*.app) remove_path "$link" ;; esac
     done
   fi
-  remove_managed_commands
-  remove_legacy_commands
+  remove_managed_commands "$scope"
+  [[ "$scope" != all ]] || remove_legacy_commands
   local icon
   for icon in "$DATA_HOME/icons/hicolor/256x256/apps/chxstudio.png" "$DATA_HOME/icons/hicolor/256x256/apps/chxchx-studio.png"; do
-    if [[ -f "$icon" && ! -L "$icon" ]] && ! ls "$DATA_HOME"/applications/chxstudio*.desktop "$DATA_HOME"/applications/chxchx-studio*.desktop >/dev/null 2>&1; then
+    if [[ -f "$icon" && ! -L "$icon" ]] && ! compgen -G "$DATA_HOME/applications/chxstudio*.desktop" >/dev/null && ! compgen -G "$DATA_HOME/applications/chxchx-studio*.desktop" >/dev/null; then
       remove_path "$icon"
       if [[ "$DRY_RUN" == false ]]; then rm -f "$DATA_HOME/icons/hicolor/icon-theme.cache"; fi
     fi
@@ -639,7 +652,11 @@ for required_name in chxstudio; do
 done
 for index in "${!COMMAND_NAMES[@]}"; do
   name="${COMMAND_NAMES[$index]}"
-  target="$LOCAL_BIN/$name"
+  # Cada canal es una app aparte: el CLI estable conserva su nombre y el dev lleva el sufijo -dev-cli,
+  # así instalar uno nunca redirige los comandos del otro.
+  shim_name="$name"
+  [[ "$CHANNEL" != "dev" ]] || shim_name="${name}-dev-cli"
+  target="$LOCAL_BIN/$shim_name"
   if [[ -L "$target" ]] || { [[ -e "$target" ]] && ! is_managed_file "$target" CHXSTUDIO_CLI_SHIM; }; then
     SHIM_NOTE="${SHIM_NOTE:+$SHIM_NOTE }Ya existe $target y no es de ChxStudio; no lo reemplacé."
     continue

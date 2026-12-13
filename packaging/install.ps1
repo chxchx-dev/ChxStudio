@@ -477,7 +477,9 @@ try {
     }
     $ShimNote = ''
     foreach ($Command in $CommandBinaries) {
-        $CommandShim = Join-Path $ShimDir "$($Command.Name).cmd"
+        # Cada canal es una app aparte: el CLI dev lleva el sufijo -dev-cli para no pisar el estable.
+        $ShimName = if ($Channel -eq 'dev') { "$($Command.Name)-dev-cli" } else { $Command.Name }
+        $CommandShim = Join-Path $ShimDir "$ShimName.cmd"
         if ((Test-Path -LiteralPath $CommandShim) -and -not (Test-ManagedFile $CommandShim @('CHXSTUDIO_CLI_SHIM'))) {
             $ShimNote = ("$ShimNote Ya existe $CommandShim y no es de ChxStudio; no lo reemplacé.").Trim()
             continue
