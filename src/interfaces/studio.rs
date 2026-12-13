@@ -3,6 +3,8 @@ use crate::features::project_setup::ProjectInitPlan;
 use iced::widget::{Space, button, container, row, text};
 use iced::{Element, Fill, Task};
 
+#[path = "studio_about.rs"]
+mod about;
 #[path = "studio_actions.rs"]
 mod actions;
 #[path = "studio_agents.rs"]
@@ -142,6 +144,7 @@ struct Dashboard {
     local: local::State,
     connectors: connectors::State,
     update: update::State,
+    about: about::State,
     terminal: terminal::State,
     agents: agents::State,
     editor: editor::State,
@@ -181,6 +184,7 @@ enum Message {
     Local(local::Event),
     Connectors(connectors::Event),
     Update(update::Event),
+    About(about::Event),
     Panes(panes::Event),
     /// A reader thread has data (terminal output, an agent's answer).
     Wake,
@@ -294,6 +298,7 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
                 local: local::State::default(),
                 connectors: connectors::State::default(),
                 update: update::State::default(),
+                about: about::State::default(),
                 panes: panes::State::default(),
                 editor: editor::State::new(),
                 explorer: explorer::State::default(),

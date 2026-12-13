@@ -22,7 +22,7 @@ pub(super) enum ManagerCommand {
         /// Instala la versión encontrada; sin esto solo la muestra.
         #[arg(long)]
         apply: bool,
-        /// Usa el canal de desarrollo en vez del estable.
+        /// Solo para compatibilidad: cada instalación se actualiza dentro de su propio canal.
         #[arg(long)]
         dev: bool,
     },
@@ -97,112 +97,38 @@ pub(super) fn run_other(command: ManagerCommand) -> Result<(), String> {
 }
 
 fn update(apply: bool, dev: bool) -> Result<(), String> {
-    use crate::integrations::self_update as upd;
-    let current = env!("CARGO_PKG_VERSION");
-    let work = crate::features::project_profiles::application_home()
-        .ok_or("No se pudo resolver la carpeta de ChxStudio.")?
-        .join("manager")
-        .join("update");
-    let source = upd::GitHub { dev };
-    let Some(offer) = upd::check(
-        &source,
-        &work,
-        current,
-        crate::features::connection::load().trusted_key(),
-    )?
-    else {
-        println!("Ya tienes la última versión ({current}).");
-        return Ok(());
-    };
-    println!(
-        "Hay una versión firmada más nueva: {} (tienes {current}). Paquete: {}",
-        offer.manifest.version, offer.file
-    );
-    if !apply {
-        println!("Vista previa: no se cambió nada. Añade --apply para instalarla.");
-        return Ok(());
+    use crate::integrations::studio_update::Channel;
+    use crate::integrations::update_run::{self as run, Outcome};
+    let channel = Channel::current();
+    if dev && channel == Channel::Stable {
+        return Err(
+            "Esta instalación es del canal estable y solo se actualiza dentro de él. \
+             La versión de desarrollo se instala aparte con `install.sh --channel dev`."
+                .to_owned(),
+        );
     }
-    upd::platform_supported(std::env::consts::OS, std::env::consts::ARCH)?;
-    let install = upd::install_dir()?;
-    let was_running = node_is_running();
-    let outcome = upd::apply(
-        &offer,
-        &source,
-        &install,
-        &work,
-        &drain_node,
-        &upd::answers_with,
-    );
-    if was_running {
-        restart_node();
-    }
-    for line in outcome? {
-        println!("{line}");
-    }
-    println!(
-        "Versión {} instalada. Los archivos anteriores quedan en {}/.update-backup",
-        offer.manifest.version,
-        install.display()
-    );
-    Ok(())
-}
-
-#[cfg(feature = "node")]
-fn node_is_running() -> bool {
-    crate::integrations::node_link::endpoint().is_some()
-}
-
-#[cfg(not(feature = "node"))]
-fn node_is_running() -> bool {
-    false
-}
-
-/// Lets running jobs finish before files change: with any running it refuses, it never cancels them.
-#[cfg(feature = "node")]
-fn drain_node() -> Result<(), String> {
-    use crate::integrations::node_link;
-    let Some(endpoint) = node_link::endpoint() else {
-        return Ok(());
-    };
-    let running = node_link::status(&endpoint)?.jobs.running;
-    if running > 0 {
-        return Err(format!(
-            "Hay {running} trabajo(s) en curso. Espera a que terminen (o cancélalos tú) y repite."
-        ));
-    }
-    node_link::stop(&endpoint)?;
-    for _ in 0..50 {
-        if node_link::endpoint().is_none() {
-            return Ok(());
+    match run::run(apply)? {
+        Outcome::UpToDate(current) => println!("Ya tienes la última versión ({current})."),
+        Outcome::Available { version, file } => {
+            println!(
+                "Hay una versión firmada más nueva ({}): {version}. Paquete: {file}",
+                channel.label()
+            );
+            println!("Vista previa: no se cambió nada. Añade --apply para instalarla.");
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        Outcome::Applied(done) => {
+            for line in &done.lines {
+                println!("{line}");
+            }
+            println!(
+                "Versión {} instalada. Los archivos anteriores quedan en {}",
+                done.version,
+                done.backup.display()
+            );
+        }
     }
-    Err("El nodo no terminó de detenerse.".to_owned())
-}
-
-#[cfg(not(feature = "node"))]
-fn drain_node() -> Result<(), String> {
     Ok(())
 }
-
-/// Starts the node again with the new program: through its service when it has one.
-#[cfg(feature = "node")]
-fn restart_node() {
-    use crate::integrations::{node_process, user_service as svc};
-    let managed = svc::current_setup(crate::features::connection::node_port())
-        .map(|setup| svc::is_installed(&svc::plan(&setup)))
-        .unwrap_or(false);
-    if managed && cfg!(target_os = "linux") {
-        let _ = std::process::Command::new("systemctl")
-            .args(["--user", "restart", svc::NAME])
-            .status();
-    } else if let Err(error) = node_process::start() {
-        println!("No pude volver a iniciar el nodo: {error}");
-    }
-}
-
-#[cfg(not(feature = "node"))]
-fn restart_node() {}
 
 #[cfg(feature = "node")]
 fn keygen(out: &std::path::Path, public_file: Option<&std::path::Path>) -> Result<(), String> {

@@ -48,6 +48,9 @@ fn dispatch(state: &mut Dashboard, message: Message) -> Task<Message> {
     if let Message::Update(event) = message {
         return update::update(state, event);
     }
+    if let Message::About(event) = message {
+        return about::update(state, event);
+    }
     if let Message::Agents(event) = message {
         return agents::update(state, event);
     }
@@ -106,6 +109,7 @@ fn dispatch(state: &mut Dashboard, message: Message) -> Task<Message> {
         | Message::Local(_)
         | Message::Connectors(_)
         | Message::Update(_)
+        | Message::About(_)
         | Message::Panes(_)
         | Message::Wake
         | Message::Shell(_)

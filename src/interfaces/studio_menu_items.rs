@@ -483,12 +483,12 @@ pub(super) fn entries(menu: Menu, state: &Dashboard) -> Vec<Entry> {
             item(
                 "Documentación del proyecto",
                 "",
-                Message::Editor(editor::Event::Open(PathBuf::from("README.md"))),
+                Message::About(about::Event::Doc(PathBuf::from("README.md"))),
             ),
             item(
                 "Estado del proyecto",
                 "",
-                Message::Editor(editor::Event::Open(PathBuf::from(".ai/CURRENT_STATE.md"))),
+                Message::About(about::Event::Doc(PathBuf::from(".ai/CURRENT_STATE.md"))),
             ),
             Separator,
             item(

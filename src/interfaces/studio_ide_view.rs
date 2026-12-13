@@ -41,6 +41,9 @@ pub(super) fn view(state: &Dashboard) -> Element<'_, Message> {
     if let Some(dialog) = update::dialog(state) {
         layers = layers.push(dialog);
     }
+    if let Some(dialog) = about::dialog(state) {
+        layers = layers.push(dialog);
+    }
     layers.into()
 }
 

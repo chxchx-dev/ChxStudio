@@ -173,10 +173,7 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
             });
         }
         Event::About => {
-            state.message = format!(
-                "ChxStudio {} · interfaz nativa en Rust (Iced), sin navegador embebido.",
-                env!("CARGO_PKG_VERSION")
-            );
+            return super::about::update(state, super::about::Event::About);
         }
         Event::ClearMessage => state.message.clear(),
         Event::WindowFocus(focused) => {

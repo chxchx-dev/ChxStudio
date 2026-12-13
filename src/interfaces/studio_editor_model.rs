@@ -249,6 +249,7 @@ pub(in crate::interfaces::studio) fn fixture() -> Dashboard {
         local: Default::default(),
         connectors: Default::default(),
         update: Default::default(),
+        about: Default::default(),
         panes: Default::default(),
         shell: Default::default(),
         catalog: Default::default(),

@@ -1,6 +1,7 @@
 //! The update dialog offers the stable installer and notes for the detected release.
 use super::*;
-use crate::integrations::studio_update::{self as update, Info};
+use crate::integrations::studio_update::{self as update, Channel, Info};
+use crate::integrations::update_run::{self as runner, Applied, Outcome};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -9,12 +10,18 @@ pub(super) enum Phase {
     Checking,
     UpToDate(Info),
     Available(Info),
+    /// Downloading, verifying and swapping the files in.
+    Applying,
+    /// Installed; waiting for the person to restart into the new version.
+    Applied(String),
     Failed(String),
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub phase: Phase,
+    /// Where to start the new version from once it is installed.
+    restart: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -24,6 +31,11 @@ pub(super) enum Event {
     /// "Ver la descarga": opens the page of the new release.
     Download,
     Installer,
+    /// "Actualizar ahora": applies the signed release inside this app.
+    Apply,
+    Applied(Result<Applied, String>),
+    /// "Reiniciar": opens the new version and closes this one.
+    Restart,
     Opened(Result<(), String>),
     Close,
 }
@@ -64,6 +76,46 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
                 );
             }
         }
+        Event::Apply => {
+            if matches!(state.update.phase, Phase::Available(_)) {
+                state.update.phase = Phase::Applying;
+                return Task::perform(
+                    async {
+                        jobs::offload(|| match runner::run(true)? {
+                            Outcome::Applied(done) => Ok(done),
+                            _ => Err("No hay una versión firmada más nueva.".to_owned()),
+                        })
+                        .await
+                        .unwrap_or_else(|| Err("No se pudo aplicar la actualización".into()))
+                    },
+                    |result| Message::Update(Event::Applied(result)),
+                );
+            }
+        }
+        Event::Applied(result) => {
+            state.update.phase = match result {
+                Ok(done) => {
+                    state.update.restart = Some(done.restart);
+                    Phase::Applied(done.version)
+                }
+                Err(error) => Phase::Failed(error),
+            };
+        }
+        Event::Restart => {
+            if let Some(exe) = state.update.restart.take() {
+                match std::process::Command::new(exe).spawn() {
+                    // Closing goes through the usual exit, which asks about unsaved work first.
+                    Ok(_) => {
+                        state.update.phase = Phase::Closed;
+                        return Task::done(Message::Editor(editor::Event::Exit));
+                    }
+                    Err(error) => {
+                        state.update.phase =
+                            Phase::Failed(format!("No se pudo abrir la versión nueva: {error}"))
+                    }
+                }
+            }
+        }
         Event::Opened(result) => {
             state.update.phase = match result {
                 Ok(()) => Phase::Closed,
@@ -98,7 +150,7 @@ pub(super) fn dialog(state: &Dashboard) -> Option<Element<'_, Message>> {
                 "refresh",
                 design::accent(),
                 "Buscando actualizaciones…",
-                "Consultando la versión correspondiente a este canal.".into(),
+                format!("Consultando el canal {}.", Channel::current().label()),
                 Space::new().into(),
             ),
             Phase::UpToDate(info) => (
@@ -108,31 +160,73 @@ pub(super) fn dialog(state: &Dashboard) -> Option<Element<'_, Message>> {
                 format!("Tienes la versión {}.", version(info)),
                 close().into(),
             ),
-            Phase::Available(info) => (
-                "arrow-down",
-                design::accent(),
-                "Hay una versión nueva",
-                format!(
-                    "Tienes {} y está disponible {}{}{}. Abre el instalador descargado y sigue sus pasos para actualizar.",
-                    version(info),
-                    if info.dev_channel {
-                        "la versión experimental "
+            Phase::Available(info) => {
+                let applies = runner::can_apply().is_ok();
+                (
+                    "arrow-down",
+                    design::accent(),
+                    "Hay una versión nueva",
+                    if applies {
+                        format!(
+                            "Tienes {} y está disponible {} (canal {}). Se descarga, se verifica su firma y se instala desde aquí; la versión actual queda de respaldo.",
+                            version(info),
+                            info.latest,
+                            Channel::current().label()
+                        )
                     } else {
-                        "la versión "
+                        format!(
+                            "Tienes {} y está disponible {}. Abre el instalador descargado y sigue sus pasos para actualizar.",
+                            version(info),
+                            info.latest
+                        )
                     },
-                    info.latest,
-                    if info.dev_channel { " (vdev)" } else { "" }
+                    row![
+                        close(),
+                        button(text("Notas de la versión").size(12))
+                            .padding([7, 14])
+                            .style(styles::secondary)
+                            .on_press(Message::Update(Event::Download)),
+                        if applies {
+                            Some(
+                                button(text("Actualizar ahora").size(12))
+                                    .padding([7, 14])
+                                    .style(styles::primary)
+                                    .on_press(Message::Update(Event::Apply)),
+                            )
+                        } else {
+                            update::has_installer().then(|| {
+                                button(text("Descargar instalador").size(12))
+                                    .padding([7, 14])
+                                    .style(styles::primary)
+                                    .on_press(Message::Update(Event::Installer))
+                            })
+                        },
+                    ]
+                    .spacing(10)
+                    .into(),
+                )
+            }
+            Phase::Applying => (
+                "refresh",
+                design::accent(),
+                "Actualizando…",
+                "Descargando, verificando la firma y reemplazando los archivos. No cierres Studio."
+                    .into(),
+                Space::new().into(),
+            ),
+            Phase::Applied(version) => (
+                "check",
+                design::success(),
+                "Actualización instalada",
+                format!(
+                    "Ya está la versión {version}. Reinicia para usarla; guarda tu trabajo antes."
                 ),
                 row![
                     close(),
-                    button(text("Notas de la versión").size(12))
-                        .padding([7, 14])
-                        .style(styles::secondary)
-                        .on_press(Message::Update(Event::Download)),
-                    update::has_installer().then(|| button(text("Descargar instalador").size(12))
+                    button(text("Reiniciar").size(12))
                         .padding([7, 14])
                         .style(styles::primary)
-                        .on_press(Message::Update(Event::Installer))),
+                        .on_press(Message::Update(Event::Restart)),
                 ]
                 .spacing(10)
                 .into(),
@@ -141,7 +235,7 @@ pub(super) fn dialog(state: &Dashboard) -> Option<Element<'_, Message>> {
                 "warning",
                 design::warning(),
                 "No se pudo comprobar",
-                format!("{error} Tu versión sigue intacta."),
+                format!("{error} Tu versión sigue intacta o se restauró."),
                 close().into(),
             ),
         };
@@ -175,7 +269,6 @@ mod tests {
             current: "0.6.3".into(),
             latest: "0.7.0".into(),
             available: true,
-            dev_channel: false,
             url: "https://github.com/chxchx-dev-hp/x/releases/tag/v0.7.0".into(),
         }
     }
