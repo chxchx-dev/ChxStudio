@@ -62,19 +62,42 @@ fn save_preserves_original_backup_and_rejects_external_changes() {
 }
 
 #[test]
-fn paths_binary_and_sensitive_environment_files_are_rejected() {
+fn hidden_and_environment_files_are_listed_and_environment_saves_keep_a_private_backup() {
     let fixture = Fixture::new();
     fs::write(fixture.0.join(".env"), "fixture only").unwrap();
+    fs::write(fixture.0.join(".hidden"), "x").unwrap();
+    fs::create_dir(fixture.0.join(".git")).unwrap();
+    fs::create_dir(fixture.0.join("node_modules")).unwrap();
     fs::write(fixture.0.join("binary"), [0, 1, 2]).unwrap();
     assert!(read(&fixture.0, Path::new("../outside")).is_err());
-    assert!(read(&fixture.0, Path::new(".env")).is_err());
     assert!(read(&fixture.0, Path::new("binary")).is_err());
-    assert!(
-        !list(&fixture.0, Path::new(""))
-            .unwrap()
-            .iter()
-            .any(|e| e.relative == Path::new(".env"))
+    let names: Vec<_> = list(&fixture.0, Path::new(""))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.relative)
+        .collect();
+    for expected in [".env", ".hidden", ".git", "node_modules"] {
+        assert!(names.iter().any(|n| n == Path::new(expected)), "{expected}");
+    }
+    let document = read(&fixture.0, Path::new(".env")).unwrap();
+    assert_eq!(document.text, "fixture only");
+    let home = fixture.0.join("home");
+    save_with_home(&fixture.0, &document, "changed", &home).unwrap();
+    assert_eq!(
+        fs::read_to_string(fixture.0.join(".env")).unwrap(),
+        "changed"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fs::read_dir(home.join("editor-backups"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let backup = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        assert_eq!(backup.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
 }
 
 #[test]
@@ -91,4 +114,16 @@ fn editor_rejects_links_when_the_platform_can_create_them() {
         return;
     }
     assert!(read(&fixture.0, Path::new("link")).is_err());
+}
+
+#[test]
+fn oversized_folders_are_cut_to_the_limit_after_sorting() {
+    let fixture = Fixture::new();
+    for i in 0..LIST_LIMIT + 5 {
+        fs::write(fixture.0.join(format!("f{i:05}")), "x").unwrap();
+    }
+    fs::create_dir(fixture.0.join("zdir")).unwrap();
+    let entries = list(&fixture.0, Path::new("")).unwrap();
+    assert_eq!(entries.len(), LIST_LIMIT);
+    assert!(entries[0].directory);
 }

@@ -66,8 +66,8 @@ fn names_that_would_break_on_some_system_are_refused_with_a_reason() {
         ("NUL.txt", "reservado"),
         (".env", "entorno"),
         (".env.local", "entorno"),
-        (".git", "oculta"),
-        ("node_modules", "oculta"),
+        (".git", "protegida"),
+        ("node_modules", "protegida"),
     ] {
         let error = validate_name(bad).unwrap_err();
         assert!(error.contains(why), "{bad:?}: {error}");
