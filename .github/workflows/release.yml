@@ -62,6 +62,16 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
             echo "Las versiones estables solo se publican desde commits que ya están en main."; exit 1;
           }
+      - name: Stable releases must come through dev
+        if: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-dev.') }}
+        run: |
+          git fetch origin dev
+          # El commit estable es el merge de dev en main (más el cambio de versión): su contenido ya pasó por dev.
+          parent=$(git rev-parse "$GITHUB_SHA^1")
+          git rev-parse -q --verify "$parent^2" >/dev/null || { echo "Se esperaba el merge de dev en main justo antes del cambio de versión."; exit 1; }
+          git merge-base --is-ancestor "$parent^2" origin/dev || {
+            echo "La estable debe integrar commits que ya están en dev."; exit 1;
+          }
       - name: Dispatches must use the matching release branch
         if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
