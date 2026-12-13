@@ -235,6 +235,30 @@ canal y conserva los datos del usuario. Si instalaste Windows mediante `install.
 experimentales con tags permanentes, instalables con `--channel dev`. `main` conserva las versiones
 estables y sus tags `vX.Y.Z`.
 
+**Flujo de versiones.** Los cambios se integran en `dev`; para ofrecer un build experimental se
+pasa a `vdev` y se ejecuta `scripts/bump-dev-version.sh` (sube `N` en `X.Y.Z-dev.N` sobre el mayor
+tag publicado; `--dry-run` solo muestra el resultado). Sin subir `N` las máquinas dev no ven
+actualización. Una estable sale de `main` con versión `X.Y.Z` y tag `vX.Y.Z`; `X.Y.Z-dev.N` siempre
+es anterior a `X.Y.Z`.
+
+**Publicar desde aquí (sin servidor).** `scripts/release.sh dev` (desde la rama `dev`, limpia y
+sincronizada) ejecuta fmt, Clippy y pruebas, sube `N`, empuja `dev` y avanza `vdev` al mismo commit:
+GitHub Actions construye y publica `dev-X.Y.Z-dev.N`. `scripts/release.sh stable X.Y.Z` solo avanza si
+`dev` está en `X.Y.Z-dev.N`, su release dev existe y el build de ese commit está en verde; entonces
+integra `dev` en `main` en un worktree temporal, fija la versión y empuja `main` y el tag `vX.Y.Z`.
+Ambos admiten `--dry-run`. El workflow rechaza además tags estables cuyo contenido no esté en `dev`.
+
+Estable (LTS) y dev son dos apps independientes que conviven en la misma máquina; cada una se
+actualiza solo dentro de su canal. Sus comandos no se pisan:
+
+| | Estable | Dev |
+|---|---|---|
+| Studio | `chxstudio-gui` | `chxstudio-dev` |
+| CLI | `chxstudio` | `chxstudio-dev-cli` |
+
+En Linux y macOS, `install.sh --uninstall --channel dev` (o `stable`) quita solo ese canal; sin
+`--channel` quita ambos. `install.ps1 -Uninstall` en Windows todavía quita ambos.
+
 ## Seguridad
 
 - **Confianza local:** ningún agente ni terminal ejecuta procesos configurados sin que concedas confianza al proyecto.
