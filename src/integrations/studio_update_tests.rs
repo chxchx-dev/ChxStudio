@@ -108,3 +108,40 @@ fn the_installer_download_targets_the_checked_version_and_platform() {
     assert!(installer_url(base, &url, "windows", "aarch64").is_err());
     assert!(installer_url(base, &format!("{url}/extra"), "windows", "x86_64").is_err());
 }
+
+#[test]
+fn a_build_knows_its_channel_from_its_version() {
+    assert_eq!(Channel::of("0.7.4"), Channel::Stable);
+    assert_eq!(Channel::of("0.7.5-dev.3"), Channel::Dev);
+}
+
+#[test]
+fn a_dev_tag_names_its_version_and_is_offered_to_dev_builds_only_when_newer() {
+    assert_eq!(tag_version("dev-0.7.5-dev.5"), "0.7.5-dev.5");
+    assert_eq!(tag_version("v0.7.4"), "0.7.4");
+    let base = "https://github.com/o/r/releases".to_owned();
+    let newer =
+        check_with_releases_url("0.7.5-dev.4", || Ok("dev-0.7.5-dev.5".into()), base.clone())
+            .unwrap();
+    assert!(newer.available);
+    assert_eq!(newer.latest, "0.7.5-dev.5");
+    assert_eq!(
+        newer.url,
+        "https://github.com/o/r/releases/tag/dev-0.7.5-dev.5"
+    );
+    let same =
+        check_with_releases_url("0.7.5-dev.5", || Ok("dev-0.7.5-dev.5".into()), base).unwrap();
+    assert!(!same.available);
+}
+
+#[test]
+fn a_dev_release_page_and_installer_resolve_like_a_stable_one() {
+    let base = "https://github.com/o/r/releases";
+    let url = format!("{base}/tag/dev-0.7.5-dev.5");
+    assert_eq!(release_tag(base, &url).unwrap(), "dev-0.7.5-dev.5");
+    assert!(release_tag(base, &format!("{base}/tag/dev-basura")).is_err());
+    assert_eq!(
+        installer_url(base, &url, "linux", "x86_64").unwrap(),
+        format!("{base}/download/dev-0.7.5-dev.5/chxstudio-installer-linux-x86_64.tar.gz")
+    );
+}

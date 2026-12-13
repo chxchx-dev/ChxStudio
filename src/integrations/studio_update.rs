@@ -12,13 +12,47 @@ pub struct Info {
     /// The latest published release, without the leading `v`.
     pub latest: String,
     pub available: bool,
-    /// True when this installation follows experimental releases from `vdev`.
-    pub dev_channel: bool,
     /// The page of that release.
     pub url: String,
 }
 
 /// The page of the releases: the product's, or the ones the person chose in Ajustes → Conexión.
+/// Which line of releases a build belongs to. Stable and dev are two separate installs of the same
+/// product: each one only ever updates inside its own line, and the build says which one it is by
+/// its version (`X.Y.Z-dev.N` is dev).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Dev,
+}
+
+impl Channel {
+    pub fn of(version: &str) -> Self {
+        if version.contains("-dev.") {
+            Self::Dev
+        } else {
+            Self::Stable
+        }
+    }
+
+    pub fn current() -> Self {
+        Self::of(env!("CARGO_PKG_VERSION"))
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "Estable (LTS)",
+            Self::Dev => "Desarrollo",
+        }
+    }
+}
+
+/// The version a release tag names: `v0.7.4` and `dev-0.7.5-dev.5` carry `0.7.4` and `0.7.5-dev.5`.
+pub(super) fn tag_version(tag: &str) -> &str {
+    tag.strip_prefix("dev-")
+        .unwrap_or_else(|| tag.trim_start_matches('v'))
+}
+
 pub fn releases_url() -> String {
     let source = crate::features::connection::load();
     format!(
@@ -113,120 +147,14 @@ fn check_with_releases_url(
     latest_tag: impl FnOnce() -> Result<String, String>,
     base_url: String,
 ) -> Result<Info, String> {
-    check_with_channel(current, latest_tag, base_url, false)
-}
-
-fn check_with_channel(
-    current: &str,
-    latest_tag: impl FnOnce() -> Result<String, String>,
-    base_url: String,
-    dev_channel: bool,
-) -> Result<Info, String> {
     let tag = latest_tag()?;
-    let latest = if dev_channel {
-        tag.strip_prefix("dev-").unwrap_or(&tag)
-    } else {
-        tag.trim_start_matches('v')
-    }
-    .to_owned();
+    let latest = tag_version(&tag).to_owned();
     Ok(Info {
         current: current.to_owned(),
         available: is_newer(&latest, current),
-        dev_channel,
         url: format!("{base_url}/tag/{tag}"),
         latest,
     })
-}
-
-fn installed_channel() -> Option<String> {
-    let executable = std::env::current_exe().ok()?;
-    for directory in executable.ancestors() {
-        for marker_name in [".chxchx-install", ".chxchx-msi"] {
-            let marker = directory.join(marker_name);
-            let Ok(contents) = std::fs::read_to_string(marker) else {
-                continue;
-            };
-            if let Some(channel) = contents
-                .lines()
-                .find_map(|line| line.strip_prefix("channel="))
-            {
-                return Some(channel.to_owned());
-            }
-        }
-    }
-    None
-}
-
-/// The permanent release tag named by `vdev/Cargo.toml`.
-pub(crate) fn latest_dev_tag() -> Result<String, String> {
-    let releases = releases_url();
-    let path = releases
-        .strip_prefix("https://github.com/")
-        .and_then(|path| path.strip_suffix("/releases"))
-        .ok_or("La conexión no apunta a un repositorio GitHub válido.")?;
-    let (owner, repository) = path
-        .split_once('/')
-        .ok_or("La conexión no apunta a un repositorio GitHub válido.")?;
-    let valid_part = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-    };
-    if !valid_part(owner) || !valid_part(repository) {
-        return Err("La conexión no apunta a un repositorio GitHub válido.".into());
-    }
-    let cache_buster = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let url = format!(
-        "https://raw.githubusercontent.com/{owner}/{repository}/vdev/Cargo.toml?t={cache_buster}"
-    );
-    let mut curl = Command::new("curl");
-    curl.env("PATH", agent_path()).args([
-        "--fail",
-        "--location",
-        "--silent",
-        "--show-error",
-        "--proto",
-        "=https",
-        "--proto-redir",
-        "=https",
-        "--max-time",
-        "15",
-        "--output",
-        "-",
-    ]);
-    curl.arg(&url);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        curl.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let (code, output) = run_short(curl, Duration::from_secs(20))
-        .map_err(|_| "No se pudo consultar la rama vdev; revisa tu conexión.".to_owned())?;
-    if code != 0 {
-        return Err("No se pudo consultar la rama vdev; revisa tu conexión.".into());
-    }
-    let version = output
-        .lines()
-        .find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "version").then(|| value.trim().trim_matches('"'))
-        })
-        .ok_or("La rama vdev no declara una versión.")?;
-    let (core, sequence) = version
-        .split_once("-dev.")
-        .ok_or("La rama vdev no declara una versión X.Y.Z-dev.N válida.")?;
-    let valid_core = core.split('.').count() == 3
-        && core
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
-    if !valid_core || sequence.is_empty() || !sequence.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("La rama vdev no declara una versión X.Y.Z-dev.N válida.".into());
-    }
-    Ok(format!("dev-{version}"))
 }
 
 /// The tag of the latest release, read from the redirect of `releases/latest`. Blocking.
@@ -264,10 +192,9 @@ fn latest_tag() -> Result<String, String> {
 /// Whether a newer release is published. Blocking: run it off the UI thread.
 pub fn check() -> Result<Info, String> {
     let current = env!("CARGO_PKG_VERSION");
-    if installed_channel().as_deref() == Some("dev") {
-        check_with_channel(current, latest_dev_tag, releases_url(), true)
-    } else {
-        check_with(current, latest_tag)
+    match Channel::of(current) {
+        Channel::Stable => check_with(current, latest_tag),
+        Channel::Dev => check_with(current, super::self_update::latest_dev_tag),
     }
 }
 
@@ -288,7 +215,9 @@ pub fn has_installer() -> bool {
 
 fn release_tag<'a>(base: &str, url: &'a str) -> Result<&'a str, String> {
     url.strip_prefix(&format!("{base}/tag/"))
-        .filter(|tag| parse_tag(url).is_ok_and(|parsed| parsed == *tag) && parts(tag).is_some())
+        .filter(|tag| {
+            parse_tag(url).is_ok_and(|parsed| parsed == *tag) && parts(tag_version(tag)).is_some()
+        })
         .ok_or_else(|| "La dirección de la descarga no es de los releases del proyecto.".into())
 }
 

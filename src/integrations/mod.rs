@@ -40,6 +40,7 @@ pub mod system_open;
 pub mod tailscale;
 #[cfg(feature = "terminal")]
 pub mod terminal;
+pub mod update_run;
 #[cfg(feature = "node")]
 pub mod user_service;
 pub mod wake;
