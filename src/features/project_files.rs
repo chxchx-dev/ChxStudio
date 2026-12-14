@@ -42,6 +42,7 @@ pub(crate) fn resolve(root: &Path, relative: &Path) -> Result<PathBuf, String> {
 }
 
 /// Environment files (`.env`, `.env.local`…): editable, but their backups are owner-only.
+#[cfg(unix)]
 fn is_environment_file(relative: &Path) -> bool {
     relative
         .file_name()
