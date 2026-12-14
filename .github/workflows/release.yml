@@ -584,7 +584,8 @@ jobs:
             echo
             echo "Cambios desde la última estable (\`${base:-ninguna}\`):"
             echo
-            if [ -n "$base" ]; then git log --no-merges --pretty='- %s' "$base..$GITHUB_SHA" | head -100; fi
+            # Solo lo que nota quien usa la app: feat, fix y perf (sin el código de dev-admin).
+            if [ -n "$base" ]; then git log --no-merges --pretty='- %s' "$base..$GITHUB_SHA" | { grep -E '^- (feat|fix|perf)(\([^)]*\))?!?:' || true; } | { grep -v '^- [a-z]*(dev-admin)' || true; } | head -100; fi
           } > dev-notes.md
       - name: Publish the permanent experimental release
         if: ${{ (inputs.channel || (github.ref_type == 'tag' && 'stable' || 'dev')) == 'dev' }}

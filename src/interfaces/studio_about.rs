@@ -17,6 +17,7 @@ pub(super) enum View {
         title: String,
         content: Box<markdown::Content>,
     },
+    Loading(&'static str),
     Failed(String),
 }
 
@@ -31,6 +32,9 @@ pub(super) enum Event {
     /// Opens a project document (relative to the project folder) in the read-only viewer.
     Doc(PathBuf),
     Loaded(PathBuf, Result<String, String>),
+    /// Opens the notes of this build's release ("Novedades").
+    Notes,
+    NotesLoaded(Result<String, String>),
     Link(String),
     Close,
 }
@@ -76,6 +80,28 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
                 },
                 |(relative, result)| Message::About(Event::Loaded(relative, result)),
             );
+        }
+        Event::Notes => {
+            state.about.view = View::Loading("Buscando las novedades…");
+            return Task::perform(
+                async {
+                    jobs::offload(|| {
+                        crate::integrations::release_notes::fetch(env!("CARGO_PKG_VERSION"))
+                    })
+                    .await
+                    .unwrap_or_else(|| Err("No se pudieron consultar las novedades.".into()))
+                },
+                |result| Message::About(Event::NotesLoaded(result)),
+            );
+        }
+        Event::NotesLoaded(result) => {
+            state.about.view = match result {
+                Ok(text) => View::Doc {
+                    title: format!("Novedades de {}", env!("CARGO_PKG_VERSION")),
+                    content: Box::new(markdown::Content::parse(&text)),
+                },
+                Err(error) => View::Failed(error),
+            };
         }
         Event::Loaded(relative, result) => {
             state.about.view = match result {
@@ -220,6 +246,16 @@ pub(super) fn dialog(state: &Dashboard) -> Option<Element<'_, Message>> {
             )
             .map(|url| Message::About(Event::Link(url.to_string()))),
         ),
+        View::Loading(message) => container(
+            iced::widget::column![
+                text(*message).size(14),
+                row![Space::new().width(Fill), close()],
+            ]
+            .spacing(16),
+        )
+        .padding(22)
+        .width(360)
+        .style(styles::modal),
         View::Failed(error) => container(
             iced::widget::column![
                 text("No se pudo abrir el documento")

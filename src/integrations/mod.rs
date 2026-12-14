@@ -27,6 +27,7 @@ pub mod node_link;
 pub mod node_process;
 pub mod opencode_history;
 pub mod process_memory;
+pub mod release_notes;
 pub mod self_update;
 #[cfg(feature = "studio")]
 pub mod slash_commands;

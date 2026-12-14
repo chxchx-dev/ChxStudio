@@ -490,6 +490,11 @@ pub(super) fn entries(menu: Menu, state: &Dashboard) -> Vec<Entry> {
                 "",
                 Message::About(about::Event::Doc(PathBuf::from(".ai/CURRENT_STATE.md"))),
             ),
+            item(
+                "Novedades de esta versión",
+                "",
+                Message::About(about::Event::Notes),
+            ),
             Separator,
             item(
                 "Buscar actualizaciones…",
