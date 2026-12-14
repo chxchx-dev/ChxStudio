@@ -12,6 +12,7 @@ pub(super) mod connection;
 #[path = "studio_settings_data.rs"]
 pub(super) mod data;
 #[cfg(feature = "dev-admin")]
+#[rustfmt::skip]
 #[path = "studio_settings_dev.rs"]
 pub(super) mod dev;
 #[path = "studio_settings_extensions.rs"]

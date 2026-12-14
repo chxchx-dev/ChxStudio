@@ -10,6 +10,7 @@ mod connection;
 #[path = "cli_connectors.rs"]
 mod connectors;
 #[cfg(feature = "dev-admin")]
+#[rustfmt::skip]
 #[path = "cli_dev.rs"]
 mod dev;
 #[cfg(feature = "hive")]
