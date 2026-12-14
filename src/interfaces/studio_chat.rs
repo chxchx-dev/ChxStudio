@@ -511,6 +511,18 @@ fn tick(state: &mut Dashboard) {
                 {
                     chat.turn_replies.push(text.to_owned());
                 }
+                if event.get("type").and_then(Value::as_str) == Some("error") {
+                    crate::features::dev_capture::error(
+                        "agent-error",
+                        &chat.agent.id,
+                        event
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("error"),
+                        "",
+                        &json!({"provider": turns::state_provider(chat.agent.provider), "model": chat.model_id}),
+                    );
+                }
                 let fresh_limits = chat.agent.provider == crate::features::agents::Provider::Claude
                     && event.get("type").and_then(Value::as_str) == Some("limits");
                 chat.model.apply(&event);
@@ -598,6 +610,15 @@ fn tick(state: &mut Dashboard) {
                     output,
                     cost,
                 );
+                if input > 0 || output > 0 {
+                    crate::features::dev_capture::spend(
+                        &state.root.display().to_string(),
+                        &chat.agent.id,
+                        &pick.model,
+                        &pick.effort,
+                        (input, output, cost),
+                    );
+                }
             }
             if let Some(plan) = chat.plan.as_mut() {
                 if code == 0 && !cancelled {
@@ -670,6 +691,16 @@ fn tick(state: &mut Dashboard) {
                 && silent_end
                 && !chat.model.entries.iter().any(|e| e.kind == Kind::Error)
             {
+                crate::features::dev_capture::error(
+                    "agent-turn",
+                    &chat.agent.id,
+                    "El turno terminó con código 0 sin respuesta de texto",
+                    stderr.trim(),
+                    &json!({
+                        "provider": turns::state_provider(chat.agent.provider),
+                        "model": chat.model_id, "effort": chat.effort, "exit_code": code,
+                    }),
+                );
                 chat.model.apply(&json!({
                     "schema": model::SCHEMA, "schema_version": model::SCHEMA_VERSION,
                     "type": "notice",
@@ -684,6 +715,17 @@ fn tick(state: &mut Dashboard) {
                 } else {
                     format!("El agente terminó con el código {code}: {detail}")
                 };
+                crate::features::dev_capture::error(
+                    "agent-turn",
+                    &chat.agent.id,
+                    &message,
+                    stderr.trim(),
+                    &json!({
+                        "provider": turns::state_provider(chat.agent.provider),
+                        "model": chat.model_id, "effort": chat.effort, "exit_code": code,
+                        "plan_mode": chat.plan.is_some(),
+                    }),
+                );
                 chat.model.apply(&json!({
                     "schema": model::SCHEMA, "schema_version": model::SCHEMA_VERSION,
                     "type": "error", "message": message,

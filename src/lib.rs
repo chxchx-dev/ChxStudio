@@ -14,6 +14,9 @@ pub mod features {
     pub mod connection;
     pub mod context_compaction;
     pub mod data_home;
+    #[cfg(feature = "dev-admin")]
+    pub mod dev_admin;
+    pub mod dev_capture;
     pub mod doctor;
     pub mod error_cache;
     pub mod explicit_memory;

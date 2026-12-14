@@ -154,6 +154,11 @@ fn dispatch(state: &mut Dashboard, message: Message) -> Task<Message> {
                 let remote = Task::none();
                 let node =
                     settings::update(state, settings::Event::Node(settings::node::Event::Refresh));
+                #[cfg(feature = "dev-admin")]
+                let node = Task::batch([
+                    node,
+                    settings::update(state, settings::Event::Dev(settings::dev::Event::Refresh)),
+                ]);
                 return Task::batch([remote, node]);
             }
             if page == Page::Integrations {

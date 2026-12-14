@@ -155,6 +155,14 @@ pub(super) fn wordmark_of<'a, M: 'a>(rows: &[String], size: f32) -> iced::Elemen
 
 /// Window and taskbar icon. Returns `None` if the embedded PNG cannot be read.
 pub(super) fn window_icon() -> Option<iced::window::Icon> {
+    // On the super-admin PC the logo carries an amber badge.
+    #[cfg(feature = "dev-admin")]
+    if crate::features::dev_capture::super_admin()
+        && let Some(icon) = crate::features::dev_admin::badged(256)
+    {
+        let (width, height) = icon.dimensions();
+        return iced::window::icon::from_rgba(icon.into_raw(), width, height).ok();
+    }
     let pixels = ::image::load_from_memory_with_format(MARK_LARGE, ::image::ImageFormat::Png)
         .ok()?
         .into_rgba8();

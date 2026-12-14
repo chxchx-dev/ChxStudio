@@ -133,6 +133,16 @@ pub(super) fn view(state: &Dashboard) -> Element<'_, Message> {
             .style(styles::chip(design::brand_cyan())),
         );
     }
+    #[cfg(feature = "dev-admin")]
+    {
+        bar = bar.push(tool(
+            "wand",
+            None,
+            "Reiniciar Studio con la última compilación (solo esta PC)".to_owned(),
+            false,
+            Some(settings::dev::restart_message()),
+        ));
+    }
     bar = bar
         .push(tool(
             "refresh",

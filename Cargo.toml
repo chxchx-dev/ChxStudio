@@ -45,6 +45,9 @@ visual-installer = ["studio"]
 terminal = ["dep:portable-pty", "dep:vt100"]
 agent-adapter-launcher = []
 # The local node (ADR 0017): an HTTP API on loopback for jobs, and the web client it serves.
+# Local super-admin tool for the person who develops this software (never in `default`, never in a release):
+# a SQLite store of errors, fixes and lessons, and the `dev` command. See docs in features/dev_admin.rs.
+dev-admin = ["cli", "dep:rusqlite", "dep:image"]
 # Colmena (ADR 0018): the board, decisions and search index, kept in SQLite per project.
 hive = ["dep:rusqlite"]
 node = ["cli", "dep:axum", "dep:tokio", "dep:tower", "dep:getrandom", "dep:qrcode", "dep:image"]

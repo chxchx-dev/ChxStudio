@@ -76,6 +76,17 @@ pub(super) fn status_bar(state: &Dashboard) -> Element<'_, Message> {
     .align_y(iced::Center)
     .style(styles::brand_fill);
     let mut bar = row![brand].spacing(10).align_y(iced::Center);
+    if crate::features::dev_capture::super_admin() {
+        bar = bar.push(styles::tip(
+            container(text("SUPER ADMIN").size(10).font(design::UI_BOLD).color(iced::Color::from_rgb8(11, 15, 23)))
+                .padding([0, 8])
+                .height(HEIGHT - 8.0)
+                .align_y(iced::Center)
+                .style(styles::surface(design::warning())),
+            "Esta es la PC super admin: Studio puede mejorarse a sí mismo con tus instrucciones (Ajustes → Desarrollo).",
+            iced::widget::tooltip::Position::Top,
+        ));
+    }
     if overview.is_some_and(|project| project.project.git_repository) {
         let label = match &state.git.status {
             Some(status) => {
