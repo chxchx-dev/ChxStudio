@@ -6,8 +6,25 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     embed_windows_resources();
+    embed_git_commit();
     bundle_catalog();
     bundle_remote_app();
+}
+
+/// Records the commit the build was made from (shown in "Acerca de"). Outside a Git checkout, for
+/// example a source tarball, nothing is set and the dialog says it is unknown.
+fn embed_git_commit() {
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    let commit = std::process::Command::new("git")
+        .args(["rev-parse", "--short=12", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|commit| !commit.is_empty());
+    if let Some(commit) = commit {
+        println!("cargo:rustc-env=CHXSTUDIO_GIT_COMMIT={commit}");
+    }
 }
 
 /// Embeds `apps/remote/dist/**/*.gz` (made by `scripts/build-remote.sh`) so the node can serve its

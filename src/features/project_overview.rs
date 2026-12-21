@@ -151,9 +151,13 @@ fn inspect_config(
 }
 
 fn is_trusted(root: &Path, config_path: &Path) -> bool {
-    let Ok(home) = application_home() else {
+    let Some(home) = crate::features::project_profiles::application_home() else {
         return false;
     };
+    is_trusted_in(root, config_path, &home)
+}
+
+fn is_trusted_in(root: &Path, config_path: &Path, home: &Path) -> bool {
     let Ok(contents) = fs::read(home.join(TRUST_FILE)) else {
         return false;
     };
@@ -179,25 +183,39 @@ fn digest_config(path: &Path) -> Option<String> {
     Some(format!("{:x}", Sha256::digest(config)))
 }
 
-fn application_home() -> Result<PathBuf, String> {
-    if let Some(path) = crate::features::data_home::env_home() {
-        return Ok(expand_home(PathBuf::from(path)));
-    }
-    crate::features::data_home::default_home()
-        .ok_or_else(|| "No se pudo resolver el directorio de usuario".to_owned())
-}
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
 
-fn expand_home(path: PathBuf) -> PathBuf {
-    if path == Path::new("~") {
-        return std::env::home_dir().unwrap_or(path);
+    #[test]
+    fn trust_is_read_from_the_selected_application_data_home() {
+        let root =
+            std::env::temp_dir().join(format!("chxchx-trust-project-{}", std::process::id()));
+        let selected =
+            std::env::temp_dir().join(format!("chxchx-trust-selected-{}", std::process::id()));
+        let default =
+            std::env::temp_dir().join(format!("chxchx-trust-default-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&selected);
+        let _ = fs::remove_dir_all(&default);
+        fs::create_dir_all(root.join(".ai")).unwrap();
+        fs::create_dir_all(&selected).unwrap();
+        fs::create_dir_all(&default).unwrap();
+        let config = root.join(".ai/chxstudio.toml");
+        fs::write(&config, "version = 1\n").unwrap();
+        let digest = digest_config(&config).unwrap();
+        let record = serde_json::json!({root.display().to_string(): digest});
+        fs::write(
+            selected.join(TRUST_FILE),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+
+        assert!(is_trusted_in(&root, &config, &selected));
+        assert!(!is_trusted_in(&root, &config, &default));
+
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(selected);
+        let _ = fs::remove_dir_all(default);
     }
-    let value = path.to_string_lossy();
-    if let Some(rest) = value
-        .strip_prefix("~/")
-        .or_else(|| value.strip_prefix("~\\"))
-        && let Some(home) = std::env::home_dir()
-    {
-        return home.join(rest);
-    }
-    path
 }

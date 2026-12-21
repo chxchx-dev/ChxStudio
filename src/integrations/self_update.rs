@@ -28,7 +28,7 @@ impl Source for GitHub {
     fn file(&self, name: &str, to: &Path) -> Result<(), String> {
         let base = super::studio_update::releases_url();
         let url = if self.dev {
-            format!("{base}/download/studio-dev-preview/{name}")
+            format!("{base}/download/{}/{name}", latest_dev_tag()?)
         } else {
             format!("{base}/latest/download/{name}")
         };
@@ -60,6 +60,139 @@ impl Source for GitHub {
             ))
         }
     }
+}
+
+/// The newest dev release that is actually published. The list on GitHub is the source of truth:
+/// `vdev` can be ahead of what Actions has built, and that tag would not download yet. If the
+/// listing is unreachable (rate limit, offline mirror) the version `vdev` declares is used instead.
+pub(super) fn latest_dev_tag() -> Result<String, String> {
+    published_dev_tag().or_else(|_| declared_dev_tag())
+}
+
+/// The highest `dev-X.Y.Z-dev.N` in a GitHub releases listing, ignoring drafts and other tags.
+pub(super) fn newest_dev_tag(listing: &str) -> Option<String> {
+    let releases: serde_json::Value = serde_json::from_str(listing).ok()?;
+    let mut best: Option<&str> = None;
+    for release in releases.as_array()? {
+        let Some(tag) = release.get("tag_name").and_then(|tag| tag.as_str()) else {
+            continue;
+        };
+        if release.get("draft").and_then(|draft| draft.as_bool()) == Some(true)
+            || !is_dev_version(super::studio_update::tag_version(tag))
+            || !tag.starts_with("dev-")
+        {
+            continue;
+        }
+        let newer = best.is_none_or(|current| {
+            super::studio_update::is_newer(
+                super::studio_update::tag_version(tag),
+                super::studio_update::tag_version(current),
+            )
+        });
+        if newer {
+            best = Some(tag);
+        }
+    }
+    best.map(str::to_owned)
+}
+
+fn is_dev_version(version: &str) -> bool {
+    let fields: Vec<_> = version.split('-').collect();
+    let core = fields.first().copied().unwrap_or_default();
+    fields.len() == 2
+        && core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        && fields[1]
+            .strip_prefix("dev.")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn published_dev_tag() -> Result<String, String> {
+    let source = crate::features::connection::load();
+    let url = format!(
+        "https://api.github.com/repos/{}/{}/releases?per_page=50",
+        source.owner(),
+        source.repository()
+    );
+    let mut curl = Command::new("curl");
+    curl.env("PATH", super::executable_search::agent_path())
+        .args([
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-time",
+            "15",
+            "--header",
+            "Accept: application/vnd.github+json",
+            &url,
+        ]);
+    let output = curl
+        .output()
+        .map_err(|_| "No se pudo ejecutar curl.".to_owned())?;
+    if !output.status.success() {
+        return Err("No se pudo consultar la lista de lanzamientos.".to_owned());
+    }
+    newest_dev_tag(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "No hay un lanzamiento de desarrollo publicado.".to_owned())
+}
+
+fn declared_dev_tag() -> Result<String, String> {
+    let cache_buster = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let url = format!(
+        "https://raw.githubusercontent.com/chxchx-dev/ChxStudio/vdev/Cargo.toml?t={cache_buster}"
+    );
+    let mut curl = Command::new("curl");
+    curl.env("PATH", super::executable_search::agent_path())
+        .args([
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            &url,
+        ]);
+    let output = curl
+        .output()
+        .map_err(|_| "No se pudo ejecutar curl.".to_owned())?;
+    if !output.status.success() {
+        return Err("No se pudo consultar la rama vdev; revisa tu conexión.".to_owned());
+    }
+    let cargo = String::from_utf8_lossy(&output.stdout);
+    let version = cargo
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "version").then(|| value.trim().trim_matches('"'))
+        })
+        .ok_or("La rama vdev no declara una versión.")?;
+    let fields: Vec<_> = version.split('-').collect();
+    let core = fields.first().copied().unwrap_or_default();
+    let valid_core = core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    if !valid_core
+        || fields.len() != 2
+        || !fields[1].starts_with("dev.")
+        || !fields[1][4..].bytes().all(|byte| byte.is_ascii_digit())
+        || fields[1].len() == 4
+    {
+        return Err("La rama vdev no declara una versión X.Y.Z-dev.N válida.".to_owned());
+    }
+    Ok(format!("dev-{version}"))
 }
 
 #[derive(Debug)]
@@ -288,7 +421,30 @@ fn swap(
 
 #[cfg(test)]
 mod platform_tests {
-    use super::platform_supported;
+    use super::{newest_dev_tag, platform_supported};
+
+    #[test]
+    fn the_newest_published_dev_release_wins_over_drafts_and_other_tags() {
+        let listing = r#"[
+            {"tag_name": "v0.7.4", "draft": false},
+            {"tag_name": "dev-0.7.5-dev.9", "draft": false},
+            {"tag_name": "dev-0.7.5-dev.10", "draft": false},
+            {"tag_name": "dev-0.7.6-dev.1", "draft": true},
+            {"tag_name": "dev-latest", "draft": false},
+            {"tag_name": "studio-dev-preview", "draft": false}
+        ]"#;
+        assert_eq!(newest_dev_tag(listing).as_deref(), Some("dev-0.7.5-dev.10"));
+    }
+
+    #[test]
+    fn a_listing_without_dev_releases_or_with_bad_json_gives_nothing() {
+        assert_eq!(newest_dev_tag(r#"[{"tag_name": "v0.7.4"}]"#), None);
+        assert_eq!(newest_dev_tag("not json"), None);
+        assert_eq!(
+            newest_dev_tag(r#"{"message": "API rate limit exceeded"}"#),
+            None
+        );
+    }
 
     #[test]
     fn only_linux_x86_64_applies_updates_by_itself() {

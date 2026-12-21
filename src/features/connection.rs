@@ -19,7 +19,8 @@ const FILE: &str = "connection.json";
 pub const DEFAULT_NODE_PORT: u16 = 47_821;
 pub const DEFAULT_HTTPS_PORT: u16 = 443;
 pub const DEFAULT_OWNER: &str = "chxchx-dev";
-pub const DEFAULT_REPOSITORY: &str = "chxchx-tech-lead";
+pub const DEFAULT_REPOSITORY: &str = "ChxStudio";
+const LEGACY_REPOSITORY: &str = "chxchx-tech-lead";
 /// The tools whose location can be chosen.
 pub const TOOLS: &[&str] = &["claude", "codex", "opencode", "python", "tailscale"];
 
@@ -92,9 +93,16 @@ impl Connection {
     }
 
     pub fn repository(&self) -> &str {
-        self.update_repository
-            .as_deref()
-            .unwrap_or(DEFAULT_REPOSITORY)
+        match self.update_repository.as_deref() {
+            Some(repository)
+                if self.owner().eq_ignore_ascii_case(DEFAULT_OWNER)
+                    && repository.eq_ignore_ascii_case(LEGACY_REPOSITORY) =>
+            {
+                DEFAULT_REPOSITORY
+            }
+            Some(repository) => repository,
+            None => DEFAULT_REPOSITORY,
+        }
     }
 
     /// The key updates are checked against: the person's, or the one built into this build.
@@ -251,8 +259,24 @@ mod tests {
         assert_eq!(connection.node_port(), 47_821);
         assert_eq!(connection.https_port(), 443);
         assert_eq!(connection.owner(), "chxchx-dev");
-        assert_eq!(connection.repository(), "chxchx-tech-lead");
+        assert_eq!(connection.repository(), "ChxStudio");
         assert!(connection.tool("codex").is_none());
+    }
+
+    #[test]
+    fn the_old_product_repository_name_resolves_to_the_current_release_repository() {
+        let legacy = Connection {
+            update_repository: Some("chxchx-tech-lead".into()),
+            ..Default::default()
+        };
+        assert_eq!(legacy.repository(), "ChxStudio");
+
+        let fork = Connection {
+            update_owner: Some("my-org".into()),
+            update_repository: Some("chxchx-tech-lead".into()),
+            ..Default::default()
+        };
+        assert_eq!(fork.repository(), "chxchx-tech-lead");
     }
 
     #[test]

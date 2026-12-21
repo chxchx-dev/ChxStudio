@@ -2,7 +2,7 @@
 //! create, rename, copy, move, duplicate and delete.
 //!
 //! Everything stays inside the project root, never follows links, never touches the protected
-//! entries the explorer hides (`.git`, environment files…) and is bounded. Deleting moves the
+//! entries the explorer shows read-only (`.git`, environment files…) and is bounded. Deleting moves the
 //! item to a recoverable trash under the application home, never straight out of existence.
 use crate::features::project_files::resolve;
 use sha2::{Digest, Sha256};
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 
-/// What the explorer hides: creating these would make the new entry invisible.
+/// Entries the explorer shows but never manages (rename, move, delete, create inside).
 const HIDDEN: [&str; 5] = [".git", "node_modules", "target", ".venv", "__pycache__"];
 const MAX_NAME_BYTES: usize = 255;
 const MAX_ENTRIES: usize = 20_000;
@@ -54,10 +54,15 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         return Err(format!("`{name}` es un nombre reservado en Windows"));
     }
     if name.starts_with(".env") {
-        return Err("Los archivos de entorno se mantienen fuera del explorador".into());
+        return Err(
+            "Los archivos de entorno se muestran pero el explorador no los crea ni los gestiona"
+                .into(),
+        );
     }
     if HIDDEN.contains(&name) {
-        return Err(format!("`{name}` es una carpeta que el explorador oculta"));
+        return Err(format!(
+            "`{name}` es una carpeta protegida que el explorador solo muestra"
+        ));
     }
     Ok(())
 }

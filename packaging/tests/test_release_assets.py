@@ -66,15 +66,16 @@ def test_stable_release_writes_a_complete_manifest_and_checksums(tmp_path: Path)
     sums = (output / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     assert f"{values['sha256.install-sh']}  install.sh" in sums
     assert values["asset.windows-msi"] == "chxstudio-windows-x86_64.msi"
-    assert not (output / "studio-preview.txt").exists()  # only the dev channel keeps the legacy name
+    assert not (output / "studio-preview.txt").exists()
 
 
-def test_dev_release_keeps_the_legacy_manifest_name(tmp_path: Path) -> None:
-    root = make_root(tmp_path, "0.5.0.dev0")
-    manifest = release_assets.stage(root=root, downloads=make_downloads(tmp_path), output=tmp_path / "out", channel="dev", tag="studio-dev-preview", commit=COMMIT)
+def test_dev_release_has_its_own_immutable_tag(tmp_path: Path) -> None:
+    root = make_root(tmp_path, "0.5.0-dev.1")
+    manifest = release_assets.stage(root=root, downloads=make_downloads(tmp_path), output=tmp_path / "out", channel="dev", tag="dev-0.5.0-dev.1", commit=COMMIT)
 
-    assert manifest.read_text(encoding="utf-8") == (tmp_path / "out" / "studio-preview.txt").read_text(encoding="utf-8")
-    assert manifest_values(manifest)["channel"] == "dev" and manifest_values(manifest)["version"] == "0.5.0.dev0"
+    assert not (tmp_path / "out" / "studio-preview.txt").exists()
+    values = manifest_values(manifest)
+    assert values["channel"] == "dev" and values["version"] == "0.5.0-dev.1" and values["tag"] == "dev-0.5.0-dev.1"
 
 
 @pytest.mark.parametrize(("tag", "version", "message"), [
@@ -107,8 +108,8 @@ def test_commit_and_channel_are_validated(tmp_path: Path) -> None:
         release_assets.stage(root=root, downloads=downloads, output=tmp_path / "o", channel="stable", tag="v0.5.0", commit="abc123")
     with pytest.raises(release_assets.ReleaseError, match="Canal"):
         release_assets.stage(root=root, downloads=downloads, output=tmp_path / "o", channel="beta", tag="v0.5.0", commit=COMMIT)
-    with pytest.raises(release_assets.ReleaseError, match="studio-dev-preview"):
-        release_assets.stage(root=root, downloads=downloads, output=tmp_path / "o", channel="dev", tag="v0.5.0", commit=COMMIT)
+    with pytest.raises(release_assets.ReleaseError, match="versión de desarrollo"):
+        release_assets.stage(root=root, downloads=downloads, output=tmp_path / "o", channel="dev", tag="dev-0.5.0", commit=COMMIT)
 
 
 def test_command_line_check_version(tmp_path: Path, capsys) -> None:
@@ -120,10 +121,10 @@ def test_command_line_check_version(tmp_path: Path, capsys) -> None:
 
 
 def test_native_arm64_package_is_optional(tmp_path: Path) -> None:
-    root = make_root(tmp_path)
+    root = make_root(tmp_path, "0.5.0-dev.1")
     without = release_assets.stage(root=root, downloads=make_downloads(tmp_path / "a", skip="windows-arm64"), output=tmp_path / "out-a",
-                                   channel="dev", tag=release_assets.DEV_TAG, commit=COMMIT)
+                                   channel="dev", tag="dev-0.5.0-dev.1", commit=COMMIT)
     assert "asset.windows-arm64" not in manifest_values(without)
     with_arm = release_assets.stage(root=root, downloads=make_downloads(tmp_path / "b"), output=tmp_path / "out-b",
-                                    channel="dev", tag=release_assets.DEV_TAG, commit=COMMIT)
+                                    channel="dev", tag="dev-0.5.0-dev.1", commit=COMMIT)
     assert manifest_values(with_arm)["asset.windows-arm64"] == "chxstudio-windows-arm64.zip"

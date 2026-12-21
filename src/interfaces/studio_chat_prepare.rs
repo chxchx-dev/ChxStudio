@@ -118,6 +118,8 @@ pub(super) fn prepared_for(state: &mut Dashboard, id: &str, prepared: &Prepared)
     if let Some(hint) = bridge::missing_runner_hint(&chat.agent) {
         chat.problem = Some(hint);
     }
+    #[cfg(feature = "dev-admin")]
+    launch_hints(chat);
     if let Err(error) = memory_result {
         state.message = format!("No pude recuperar memorias del historial local: {error}");
     }
@@ -206,6 +208,26 @@ pub(super) fn touches_a_link(text: &str, from: usize) -> bool {
         start -= 1;
     }
     text[start..].contains("http")
+}
+
+/// A Studio opened by dev-admin on a fix copy asks for plan mode and a first message ready to send (once).
+#[cfg(feature = "dev-admin")]
+fn launch_hints(chat: &mut Chat) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static USED: AtomicBool = AtomicBool::new(false);
+    let plan = std::env::var("CHXCHX_STUDIO_PLAN").is_ok_and(|value| value == "1");
+    let prompt = std::env::var("CHXCHX_STUDIO_PROMPT")
+        .ok()
+        .filter(|text| !text.is_empty());
+    if (!plan && prompt.is_none()) || USED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if plan && chat.plan.is_none() {
+        super::slash::toggle_plan(chat);
+    }
+    if let Some(prompt) = prompt {
+        chat.composer = text_editor::Content::with_text(&prompt);
+    }
 }
 
 /// Applies what the person chose last time in this agent's chat: model, effort, access

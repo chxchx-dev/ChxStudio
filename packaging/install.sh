@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Instala o actualiza ChxStudio y el comando `chxstudio` en Linux y macOS.
 #
-#   curl -fsSL https://github.com/chxchx-dev/chxchx-tech-lead/releases/latest/download/install.sh | bash
+#   curl -fsSL https://github.com/chxchx-dev/ChxStudio/releases/latest/download/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --dry-run
 #
 # No necesita clonar el repositorio. Descarga solo los paquetes de tu sistema,
@@ -10,9 +10,9 @@
 set -Eeuo pipefail
 
 OWNER="chxchx-dev"
-REPOSITORY="chxchx-tech-lead"
-DEV_TAG="studio-dev-preview"
+REPOSITORY="ChxStudio"
 RELEASES="https://github.com/${OWNER}/${REPOSITORY}/releases"
+REPOSITORY_RAW="https://raw.githubusercontent.com/${OWNER}/${REPOSITORY}"
 MIN_GLIBC="2.35"
 KEEP_VERSIONS=2
 
@@ -24,10 +24,11 @@ usage() {
   cat <<'USAGE'
 Uso: install.sh [opciones]
 
-  --channel stable|dev   stable (por defecto): la última versión estable. dev: el preview de la rama dev.
+  --channel stable|dev   stable (por defecto): la última versión estable. dev: la versión etiquetada de la rama vdev.
   --version X.Y.Z        Instala esa versión estable (no combina con --channel dev).
   --update               Exige una instalación previa y la actualiza.
   --uninstall            Quita ChxStudio, pero conserva uv, Basic Memory y Serena, tus datos y tus proyectos.
+                         Con --channel stable|dev quita solo ese canal; sin él, quita ambos.
   --dry-run              Descarga y verifica, o lista lo que quitaría, sin cambiar nada.
   --no-deps              No instala bibliotecas gráficas del sistema (Linux).
   -h, --help             Muestra esta ayuda.
@@ -35,6 +36,7 @@ USAGE
 }
 
 CHANNEL="stable"
+CHANNEL_GIVEN=false
 VERSION=""
 DRY_RUN=false
 UPDATE_ONLY=false
@@ -49,8 +51,8 @@ while [[ $# -gt 0 ]]; do
     --cli-only) fail "--cli-only ya no existe: el paquete completo trae los comandos chxstudio y chxchx. Instálalo sin esa opción." ;;
     --no-deps) INSTALL_DEPS=false ;;
     --print-urls) PRINT_URLS=true ;;
-    --channel=*) CHANNEL="${1#*=}" ;;
-    --channel) [[ $# -ge 2 ]] || fail "--channel necesita un valor (stable o dev)."; CHANNEL="$2"; shift ;;
+    --channel=*) CHANNEL="${1#*=}"; CHANNEL_GIVEN=true ;;
+    --channel) [[ $# -ge 2 ]] || fail "--channel necesita un valor (stable o dev)."; CHANNEL="$2"; CHANNEL_GIVEN=true; shift ;;
     --version=*) VERSION="${1#*=}" ;;
     --version) [[ $# -ge 2 ]] || fail "--version necesita un valor (X.Y.Z)."; VERSION="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -61,7 +63,7 @@ done
 [[ "$CHANNEL" == "stable" || "$CHANNEL" == "dev" ]] || fail "Canal no válido: ${CHANNEL}. Usa stable o dev."
 if [[ -n "$VERSION" ]]; then
   [[ "$CHANNEL" == "stable" ]] || fail "--version solo existe en el canal stable."
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "La versión debe tener la forma X.Y.Z (por ejemplo 0.5.0)."
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "La versión debe tener la forma X.Y.Z (por ejemplo 0.7.4)."
 fi
 [[ "$UNINSTALL" == false || ( "$UPDATE_ONLY" == false && -z "$VERSION" ) ]] \
   || fail "--uninstall no se combina con --update ni --version."
@@ -190,15 +192,19 @@ remove_path() {
 }
 
 # Lanzadores, comandos y entradas del menú que instaló ChxStudio. Solo archivos con marca.
+# SCOPE: all (ambos canales), stable o dev. Los shims del CLI dev terminan en -dev-cli.
 remove_managed_commands() {
-  local link shim
+  local scope="${1:-all}" link shim
   for link in "$LOCAL_BIN/chxstudio-gui" "$LOCAL_BIN/chxstudio-dev"; do
+    [[ "$scope" == all || ( "$scope" == stable && "$link" == */chxstudio-gui ) || ( "$scope" == dev && "$link" == */chxstudio-dev ) ]] || continue
     if is_managed_file "$link" CHXSTUDIO_STUDIO_LAUNCHER CHXSTUDIO_STUDIO_DEV_LAUNCHER; then remove_path "$link"; fi
   done
   for shim in "$LOCAL_BIN"/chxstudio*; do
+    [[ "$scope" == all || ( "$scope" == dev && "$shim" == *-dev-cli ) || ( "$scope" == stable && "$shim" != *-dev-cli ) ]] || continue
     if is_managed_file "$shim" CHXSTUDIO_CLI_SHIM; then remove_path "$shim"; fi
   done
   for link in "$DATA_HOME/applications/chxstudio.desktop" "$DATA_HOME/applications/chxstudio-dev.desktop"; do
+    [[ "$scope" == all || ( "$scope" == stable && "$link" == */chxstudio.desktop ) || ( "$scope" == dev && "$link" == */chxstudio-dev.desktop ) ]] || continue
     if is_managed_file "$link" CHXSTUDIO_STUDIO_DESKTOP; then remove_path "$link"; fi
   done
 }
@@ -218,29 +224,37 @@ remove_legacy_commands() {
 }
 
 do_uninstall() {
-  local parent dir link
+  local parent dir link scope="all" glob="*" mac_glob="ChxStudio*-*.app" mac_links=("$MAC_APPS/ChxStudio.app" "$MAC_APPS/ChxStudio Dev.app")
+  if [[ "$CHANNEL_GIVEN" == true ]]; then
+    scope="$CHANNEL"; glob="${CHANNEL}-*"
+    if [[ "$CHANNEL" == dev ]]; then mac_glob="ChxStudio Dev-*.app"; mac_links=("$MAC_APPS/ChxStudio Dev.app")
+    else mac_glob="ChxStudio-*.app"; mac_links=("$MAC_APPS/ChxStudio.app"); fi
+  fi
   # Solo carpetas con el marcador de ChxStudio, nunca enlaces ni rutas ajenas.
+  # Con un canal explícito no se tocan las carpetas de versiones anteriores a ChxStudio.
   for parent in "$OPT_STUDIO" "$OPT_STUDIO_LEGACY" "$OPT_CLI"; do
     [[ -d "$parent" && ! -L "$parent" ]] || continue
-    for dir in "$parent"/*; do
+    [[ "$scope" == all || "$parent" == "$OPT_STUDIO" ]] || continue
+    for dir in "$parent"/$glob; do
       [[ -d "$dir" && ! -L "$dir" && -f "$dir/.chxchx-managed" ]] && remove_path "$dir"
     done
   done
   if [[ -d "$MAC_APPS" ]]; then
-    for dir in "$MAC_APPS"/ChxStudio*-*.app; do
+    for dir in "$MAC_APPS"/$mac_glob; do
       [[ -d "$dir" && ! -L "$dir" && -f "$dir/.chxchx-managed" ]] && remove_path "$dir"
     done
-    for link in "$MAC_APPS/ChxStudio.app" "$MAC_APPS/ChxStudio Dev.app"; do
+    for link in "${mac_links[@]}"; do
       [[ -L "$link" ]] || continue
       case "$(readlink "$link")" in "$MAC_APPS"/ChxStudio*-*.app) remove_path "$link" ;; esac
     done
   fi
-  remove_managed_commands
-  remove_legacy_commands
+  remove_managed_commands "$scope"
+  [[ "$scope" != all ]] || remove_legacy_commands
   local icon
   for icon in "$DATA_HOME/icons/hicolor/256x256/apps/chxstudio.png" "$DATA_HOME/icons/hicolor/256x256/apps/chxchx-studio.png"; do
-    if [[ -f "$icon" && ! -L "$icon" ]] && ! ls "$DATA_HOME"/applications/chxstudio*.desktop "$DATA_HOME"/applications/chxchx-studio*.desktop >/dev/null 2>&1; then
+    if [[ -f "$icon" && ! -L "$icon" ]] && ! compgen -G "$DATA_HOME/applications/chxstudio*.desktop" >/dev/null && ! compgen -G "$DATA_HOME/applications/chxchx-studio*.desktop" >/dev/null; then
       remove_path "$icon"
+      if [[ "$DRY_RUN" == false ]]; then rm -f "$DATA_HOME/icons/hicolor/icon-theme.cache"; fi
     fi
   done
   if [[ "$DRY_RUN" == false ]]; then
@@ -263,6 +277,7 @@ fi
 
 # ---------- Origen de las descargas -------------------------------------------------------------
 TEST_BASE="${CHXSTUDIO_TEST_BASE:-}"
+DEV_VERSION="${CHXSTUDIO_TEST_DEV_VERSION:-}"
 PROTO="https"
 if [[ -n "$TEST_BASE" ]]; then
   # Gancho para pruebas: solo un servidor local, y nunca para usuarios normales.
@@ -272,7 +287,17 @@ if [[ -n "$TEST_BASE" ]]; then
   BASE="${TEST_BASE%/}"
   warn "Usando una base de pruebas (${BASE}); no es el origen oficial."
 elif [[ "$CHANNEL" == "dev" ]]; then
-  BASE="${RELEASES}/download/${DEV_TAG}"
+  if [[ -n "${CHXSTUDIO_TEST_DEV_VERSION:-}" ]]; then
+    DEV_VERSION="$CHXSTUDIO_TEST_DEV_VERSION"
+  else
+    command -v curl >/dev/null 2>&1 || fail "Falta 'curl' para consultar la versión experimental."
+    DEV_VERSION="$(curl --fail --silent --show-error --location --proto '=https' \
+      "${REPOSITORY_RAW}/vdev/Cargo.toml?t=$(date +%s)" | awk -F'"' '$1 == "version = " { print $2; exit }')" \
+      || fail "No pude consultar la rama vdev. Revisa tu conexión."
+  fi
+  [[ "$DEV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] \
+    || fail "La rama vdev no declara una versión experimental X.Y.Z-dev.N válida."
+  BASE="${RELEASES}/download/dev-${DEV_VERSION}"
 elif [[ -n "$VERSION" ]]; then
   BASE="${RELEASES}/download/v${VERSION}"
 else
@@ -352,12 +377,8 @@ curl_get() { curl --fail --silent --show-error --location --retry 3 --retry-dela
 # ---------- Manifiesto ----------------------------------------------------------------------------
 BUSTER="$(date +%s)"
 MANIFEST="$WORK_DIR/studio-manifest.txt"
-if ! curl_get -H 'Cache-Control: no-cache' "${BASE}/studio-manifest.txt?t=${BUSTER}" -o "$MANIFEST" 2>/dev/null; then
-  # El preview anterior solo publicaba studio-preview.txt.
-  [[ "$CHANNEL" == "dev" ]] \
-    && curl_get -H 'Cache-Control: no-cache' "${BASE}/studio-preview.txt?t=${BUSTER}" -o "$MANIFEST" \
-    || fail "No pude descargar el manifiesto de ${BASE}. ¿Hay conexión, y existe esa versión?"
-fi
+curl_get -H 'Cache-Control: no-cache' "${BASE}/studio-manifest.txt?t=${BUSTER}" -o "$MANIFEST" \
+  || fail "No pude descargar el manifiesto de ${BASE}. ¿Hay conexión, y ya terminó la publicación de esa versión?"
 manifest_value() {
   awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); print; count++ } END { if (count != 1) exit 1 }' "$MANIFEST"
 }
@@ -366,6 +387,7 @@ optional_value() { manifest_value "$1" 2>/dev/null || true; }
 SCHEMA="$(manifest_value schema_version)" || fail "El manifiesto no contiene schema_version válido."
 COMMIT_SHA="$(manifest_value commit)" || fail "El manifiesto no contiene el commit."
 MANIFEST_VERSION="$(manifest_value version)" || fail "El manifiesto no contiene la versión."
+MANIFEST_TAG="$(manifest_value tag)" || fail "El manifiesto no contiene el tag."
 WHEEL_NAME="$(manifest_value asset.agent-adapter-wheel)" || fail "No hay wheel del servicio de agentes."
 WHEEL_SHA="$(manifest_value sha256.agent-adapter-wheel)" || fail "No hay checksum del servicio de agentes."
 MANIFEST_CHANNEL="$(optional_value channel)"
@@ -380,6 +402,13 @@ fi
 if [[ "$CHANNEL" == "stable" ]]; then
   [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "La versión estable ${MANIFEST_VERSION} no tiene la forma X.Y.Z."
   [[ -z "$VERSION" || "$VERSION" == "$MANIFEST_VERSION" ]] || fail "Pediste ${VERSION} pero el release es ${MANIFEST_VERSION}."
+fi
+if [[ "$CHANNEL" == "dev" ]]; then
+  [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ \
+    && "$MANIFEST_TAG" == "dev-${MANIFEST_VERSION}" ]] \
+    || fail "El manifiesto no corresponde a una versión experimental válida."
+  [[ -z "$DEV_VERSION" || "$MANIFEST_VERSION" == "$DEV_VERSION" ]] \
+    || fail "El manifiesto no corresponde a la versión experimental consultada en vdev."
 fi
 PACKAGE_SHA="$(manifest_value "sha256.${PLATFORM}")" || fail "No hay checksum para ${PLATFORM}."
 EXPECTED_PACKAGE="$(manifest_value "asset.${PLATFORM}")" || fail "No hay paquete para ${PLATFORM}."
@@ -623,7 +652,11 @@ for required_name in chxstudio; do
 done
 for index in "${!COMMAND_NAMES[@]}"; do
   name="${COMMAND_NAMES[$index]}"
-  target="$LOCAL_BIN/$name"
+  # Cada canal es una app aparte: el CLI estable conserva su nombre y el dev lleva el sufijo -dev-cli,
+  # así instalar uno nunca redirige los comandos del otro.
+  shim_name="$name"
+  [[ "$CHANNEL" != "dev" ]] || shim_name="${name}-dev-cli"
+  target="$LOCAL_BIN/$shim_name"
   if [[ -L "$target" ]] || { [[ -e "$target" ]] && ! is_managed_file "$target" CHXSTUDIO_CLI_SHIM; }; then
     SHIM_NOTE="${SHIM_NOTE:+$SHIM_NOTE }Ya existe $target y no es de ChxStudio; no lo reemplacé."
     continue
@@ -644,6 +677,10 @@ if [[ "$OS" == "Linux" ]]; then
     if [[ -f "$ICON_SOURCE" ]]; then
       mkdir -p "$DATA_HOME/icons/hicolor/256x256/apps"
       cp -f "$ICON_SOURCE" "$DATA_HOME/icons/hicolor/256x256/apps/chxstudio.png"
+      # A stale icon-theme.cache makes GTK/Qt ignore icons added after it was built.
+      rm -f "$DATA_HOME/icons/hicolor/icon-theme.cache"
+    else
+      warn "El paquete no incluye el icono; el menú puede mostrar uno genérico."
     fi
     cat > "$DESKTOP" <<DESKTOP_ENTRY
 [Desktop Entry]

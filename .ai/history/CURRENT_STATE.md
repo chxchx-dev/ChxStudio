@@ -2,6 +2,183 @@
 
 Secciones archivadas automáticamente, de la más reciente a la más antigua.
 
+## Revisión de Studio: presentación, permisos y base estable (2026-12-05)
+
+- Se integró localmente `v0.7.4` en `admin` (`0d203ea`, padre estable `dba60d8`) sin conflictos. Se conservaron el estado previo en `backup/admin-before-074-merge-20261205` y el stash `pre-v0.7.4-integration-20261205`; no se publicó ni inició ningún servicio.
+- El actualizador y los instaladores consultan ahora `chxchx-dev/ChxStudio`. La conexión guardada que todavía nombre `chxchx-tech-lead` se traduce a la ruta actual para el producto, conservando repositorios personalizados de otros dueños. La comparación incluye el salto `0.7.3` → `0.7.4`.
+- La vista del proyecto y el escritor de confianza resuelven la misma carpeta de datos seleccionada. Se agregó una regresión que comprueba que Studio reconoce allí el registro de confianza.
+- Verificado: `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --features node -- -D warnings`, `cargo check --locked --no-default-features --features cli` y `cargo test --locked --features node` (735 pruebas de chxstudio, 36 del protocolo y 28 de flujos; 1 ignorada). La suite tuvo que repetirse fuera del sandbox porque 16 pruebas de loopback no podían abrir sockets dentro de él. El test Python de empaquetado no arrancó porque `pytest` no está instalado; se comprobó directamente que `install.sh` genera las URLs latest y `v0.7.4` canónicas.
+- Build `--release --locked --features dev-admin` instalado en Fedora 44 en `~/.local/opt/chxstudio/stable-0.7.4`. Los lanzadores estándar ya apuntan allí y el CLI devuelve `0.7.4`; el `.venv` del adapter y los datos quedaron intactos. Los dos binarios públicos anteriores tienen respaldo en `~/.local/opt/chxstudio-backups/stable-0.7.4-before-local-admin`. `desktop-file-validate` y el contrato del adapter pasaron; `ldd` no reporta bibliotecas ausentes. La ventana no se pudo abrir desde esta sesión porque falta compositor Wayland. Basic Memory no está disponible en esta sesión.
+
+## Icono Linux e instalación admin local (2026-12-04)
+
+- Causa del icono ausente: el tarball Linux de release incluía los binarios pero no `share/icons/hicolor/256x256/apps/chxstudio.png`; `install.sh` dejaba el lanzador apuntando a `Icon=chxstudio` sin ese archivo. `release.yml` ahora empaqueta `assets/brand/mark-256.png` en la ruta esperada.
+- Registro de la instalación inicial del checkout `admin` con `--features dev-admin`: se creó `ChxStudio (SUPER ADMIN)` y se conservaron la carpeta de datos elegida y SQLite. El build local 0.7.4 sustituyó posteriormente los binarios de la instalación estándar; los binarios públicos originales están respaldados según la sección más reciente.
+- El build previo y `desktop-file-validate` fueron correctos. La ventana no se abrió desde esta sesión porque no tiene compositor Wayland. La activación, el hook y el lanzador anteriores tienen respaldo local.
+
+## Preparación de ChxStudio 0.7.4 (2026-12-02)
+
+- `dev`, `main` y `v0.7.4` apuntan a `dba60d8` con fusión visual, marca blanca, descarga del instalador desde Ayuda y correcciones de Windows. El MSI x64 incluye el runtime de agentes, uv, Basic Memory y Serena. El MSI no lleva Authenticode y el manifiesto mantiene firma Ed25519.
+- Linux: 797 pruebas de Rust, Clippy, CLI mínimo, 41 pruebas de empaquetado y comprobación de comandos y alias de ChxStudio 0.7.4. El workflow de release comprueba el acceso de Inicio, los comandos y el ciclo MSI.
+
+## Studio: fusión visual y marca blanca (2026-12-02)
+
+- Git → Ramas prepara la fusión de una rama local o remota en la rama actual y deja el commit para «Finalizar fusión». Git → Cambios abre los conflictos de texto en el área central, compara las versiones y permite elegir un lado por bloque o editar el resultado. Guardar usa el respaldo y control de cambios en disco del editor antes de preparar el archivo en Git.
+- Ajustes → Identidad → Marca blanca conserva la escritura del nombre (por ejemplo, `AlanIA`). Studio lo muestra en las superficies del asistente y presenta los proveedores y modelos locales en un selector plegable. El ajuste es optativo y se guarda en la identidad local.
+- Verificado en Linux con formato, Clippy, 796 pruebas del workspace de producto, compilación con CLI mínimo y con `dev-admin`, 21 pruebas del cliente remoto, Clippy WASM y build web de 516 376 bytes comprimidos.
+
+## Panel Git: errores con motivo y lecturas viejas (2026-12-02)
+
+- **Errores sin detalle:** `features/git/problem.rs` solo leía stderr; git escribe «nothing to commit» en stdout, así que guardar archivos sin cambios daba «Git terminó con el código 1». Ahora lee ambas salidas, ignora `hint:`, prefiere líneas `fatal:`/`error:`/`remote:` (hasta 3) y distingue `NothingToCommit` («ya no tienen cambios por guardar… actualiza el panel»). Un tiempo agotado también lo dice.
+- **Rama vieja tras crear/cambiar rama:** las lecturas del panel (refresco y sondeo) corren en hilos y podían llegar después del cambio, pisando el estado nuevo con el de la rama anterior. `Git.epoch` sube al empezar y terminar cada cambio y una lectura de una época anterior se descarta. El backend ya dejaba la rama nueva activa (prueba nueva).
+- **Rama creada fuera del panel:** el sondeo solo recargaba ramas/historial si cambiaba el commit; una rama nueva en el mismo commit (terminal, agente, CLI) dejaba la lista con la anterior como activa. Ahora compara también el nombre de la rama (`position` en `studio_git_ops.rs`). Afecta a todos los proyectos.
+- Verificado en Linux: fmt, 729 + 6 + 22 pruebas (un test de `self_update` falló una vez bajo carga y pasa solo; parece intermitente). **No visto en pantalla.**
+
+## Canales estable, integración y experimental (2026-12-07)
+
+- `main` conserva la línea estable y la release `v0.7.4`. `dev` queda como rama de integración y `vdev` como la línea experimental que publica tags permanentes `dev-X.Y.Z-dev.N`. Los tags estables siguen el formato `vX.Y.Z`; el instalador stable consulta `latest`, y dev resuelve la versión desde `vdev/Cargo.toml`.
+- Remotos actualizados: `dev` en `d31cc084` y `vdev` en `aebb9f23`; vdev conserva los commits experimentales previos. Cargo declara `0.7.5-dev.5`. `dev` integra este trabajo sin publicar paquetes; el workflow de vdev publica prereleases por número permanente.
+- Studio detecta el canal desde `.chxchx-install` o `.chxchx-msi`; el diálogo de actualización de dev sigue el tag indicado por vdev. El MSI guarda el número completo experimental en el marcador y pasa a WiX la versión numérica que requiere Windows Installer.
+- Release `dev-0.7.5-dev.5` publicado con manifiesto firmado y paquetes Linux, Windows y macOS. Pasaron los workflows de release y producto para vdev y el workflow del commit dev. Ver `.ai/HANDOFF.md` para enlaces de Actions y el release.
+- Fedora: `install.sh --channel dev --no-deps` instaló `0.7.5-dev.5` en `~/.local/opt/chxstudio/dev-aebb9f23f66c`; `chxstudio --version` devuelve esa versión. `stable-0.7.4` permanece instalado y su binario devuelve `0.7.4`; están presentes los lanzadores `chxstudio-dev` y `chxstudio-gui` y ambas entradas del menú. El marcador dev indica `channel=dev` y el commit publicado. No se reinició el nodo local estable ni se modificaron los datos del usuario.
+- Verificado en el checkout dev: `cargo fmt --all -- --check`, `cargo check --locked --features node`, `cargo clippy --locked --all-targets --features node -- -D warnings` y `git diff --check`. El `dry-run` del instalador y los workflows remotos de release completaron correctamente.
+- `studio-dev-preview` queda congelado como publicación histórica; los instaladores y actualizadores actuales ya no la consultan ni la mueven.
+
+## Sincronización final de ramas y remoto (2026-12-07)
+
+- Reconfirmado con `git fetch` y `git push`: `main`, `dev` y `vdev` están alineados con sus referencias remotas; `dev`=`d31cc08`, `vdev`=`aebb9f2` y el tag permanente `dev-0.7.5-dev.5` apunta a vdev. `main` local se avanzó en fast-forward a `origin/main` (`55c8fb3`); `v0.7.4` conserva su commit de release `dba60d8`.
+- `origin` usa ahora `git@github.com:chxchx-dev/ChxStudio.git` sin redirección. La rama local archivada `release/0.7.4` se conserva en `dba60d8` y ya no sigue por error a `origin/dev`.
+- No se subió `admin`: siguen intactas sus modificaciones locales ajenas al flujo público de canales.
+
+## Renombrado a ChxStudio (2026-12-01)
+
+- Comando único `chxstudio` (CLI/TUI; sin argumentos abre Studio), ventana `chxstudio-gui`, instalador visual `chxstudio-installer`; paquete Cargo y crate `chxstudio`. `chxchx-tech` y `chxchx` se retiraron. Assets: `chxstudio-*`.
+- Compatibilidad: `data_home::resolve_default` mueve `~/.chxchx-tech-lead` a `~/.chxstudio` una vez (rename + enlace; en Windows sigue usando la vieja) y `data_home::env_home` acepta `CHXCHX_TECH_HOME`. `features/project_config_path.rs` resuelve `.ai/chxstudio.toml` o, si solo existe, `.ai/chxchx-tech.toml`. `install.sh` retira lanzadores, shims y entradas de menú con marca vieja.
+- Se conservan a propósito: esquemas `chxchx.*`, `chxchx-agent-adapter` y su paquete Python, marcas `chxchx-tech:start/end` y `.chxchx-managed`, skills `chxchx-*`, `chxchx-protocol`/`chxchx-remote`, tema `chxchx`, la carpeta `ChxChxStudio/required-tools`, y en Windows `Programs\ChxChxStudio`, `Software\ChxChx\Studio` y la clave ARP. El nombre anterior del repositorio solo se mantiene como alias de migración en la conexión del checkout actualizado.
+- Verificado en Linux en ese corte: fmt, clippy estricto, 723 + 6 + 22 pruebas, build `cli` y `packaging/tests` (40). **Sin verificar en ese corte:** `install.ps1`, MSI, DMG y `release.yml` (no hay PowerShell ni CI local). El actualizador de 0.7.3 ya no recibe cambios desde esta rama; el build local 0.7.4 usa el repositorio canónico.
+
+> Historial anterior: `.ai/history/CURRENT_STATE.md` (no se lee al iniciar un chat).
+
+## Revisión de publicación a `dev` (2026-11-27)
+
+- GitHub `dev`, `origin/dev` y el worktree local `dev` están en `f3b99fcc`; no hay commits de producto pendientes de subir.
+- El commit propio de `admin` `d9048e5` (enlaces y códigos en el chat) ya está representado en el árbol actual de `dev`, incluidos `chat_links`, apertura segura de enlaces, acciones de copiar/abrir y pruebas. Un cherry-pick de prueba chocó con refactors posteriores del chat; se descartó el worktree temporal sin tocar `admin` ni `dev`.
+- Los otros seis commits propios de `admin` son de `dev-admin`, herramienta privada protegida por el guardián de publicación. No empujar `admin`. Las modificaciones locales de `.ai/history/` y sus archivos de estado siguen fuera de cualquier publicación.
+
+> Historial anterior: `.ai/history/CURRENT_STATE.md` (no se lee al iniciar un chat).
+
+## Chats: límites de Claude y elecciones recordadas (2026-11-27)
+
+- **Límites de Claude:** Claude Code emite `rate_limit_event` en `stream-json` con `unifiedWindows.five_hour` y `seven_day` (`utilization` 0..1, `resetsAt`). `integrations/agent_stream.rs::claude_rate_limits` lo convierte en un evento `limits` y la barra de uso muestra «quedan X% · reinicia en…» tras cada respuesta. El botón de Claude explica que se actualiza con el siguiente mensaje. Forma capturada de un evento real (Claude Code 2.1.327); `utilization` como fracción es una suposición razonable, sin contrastar con `/usage`.
+- **Elecciones del chat:** modelo, esfuerzo, acceso (ahora **también acceso total**, a petición de la persona) y red se recuerdan por proyecto y agente (`ChatChoices`, `restore_choices`).
+- **Rediseño y responsivo de Colmena** y comandos nuevos del chat (`/red`, `/acceso`, `/esfuerzo`, `/limites`, `/estado`) ya en `dev`.
+- Verificado en Linux: fmt, clippy estricto, 715 + 6 + 22 pruebas y build `cli`. **No visto en pantalla** el porcentaje de Claude; Windows/macOS sin verificar.
+
+## Basic Memory y Serena activos en cada arranque (2026-11-26)
+
+- `features/mcp_auto.rs`: al iniciar o reiniciar, Studio comprueba en segundo plano (solo lectura de `~/.claude.json`) si Claude Code tiene `basic-memory` y `serena` para el proyecto; si falta alguno y el proyecto es de confianza y está preparado (`.ai/memory`), aplica la misma integración con copia y vuelta atrás que `integrate --client claude --apply` (CLI oficial). Idempotente y silenciosa si no hay nada que hacer. Solo Claude Code; Codex y OpenCode siguen con `integrate`. No visto en pantalla.
+- Observación: `integrate --apply` devuelve «aplicó parcialmente» aunque todo salió bien, porque el aviso informativo del plan se cuenta como advertencia (`cli_view.rs`); pendiente de corregir.
+
+## Colmena C3: búsqueda léxica de documentos (2026-11-26)
+
+- `features/hive/rag.rs` + migración v3 (`rag_doc`, `rag_chunk` FTS5/BM25). Indexa `.md` y `.txt` que git no ignora (con `git ls-files`; fuera de git, un recorrido que salta `target`, `node_modules`, `.venv`), trocea por encabezados y bloques (sin cortar dentro de bloques de código), es incremental por SHA-256 y retira lo borrado. Nunca indexa `.env*`, `*credential*`, `*secret*`, claves ni certificados, y cada fragmento pasa por `error_cache::redact` antes de guardarse.
+- CLI: `hive index` y `hive search "…" [--limit N] [--json]` (este último indexa antes lo que cambió).
+- Medido (build debug, Linux): este repo 118 archivos/851 fragmentos en 5,1 s la primera vez y 0,14 s después; Vyro 71/472 en 2,2 s; unos 26 MB de memoria máxima.
+- Verificado: fmt, clippy estricto, 703 + 36 + 6 + 22 pruebas y build `cli`. **Inyección en el chat hecha:** `hive/context.rs` añade hasta 4 fragmentos (≈2800 caracteres) citados al mensaje del agente cuando Colmena está activa; el índice se refresca en segundo plano al abrir el chat. **Pendiente de C3:** caja de búsqueda en el panel y verla en pantalla; indexar tarjetas, decisiones y diario.
+
+## Colmena (extensión oficial, ADR 0018): C1, C2 y C2.5 hechas (2026-11-26)
+
+- **Qué es:** extensión opt-in (Ajustes → Extensiones) con tablero, dependencias y decisiones por proyecto en SQLite (`rusqlite`, feature `hive`, en el build por defecto). Desactivada: sin icono, sin archivos y sin hilos. Una base por proyecto en `<datos>/hive/<clave>.db`; actualizar o reinstalar la app no la toca. Plan completo (local): `.ai/PLAN-COLMENA.md`; ADR 0018 (aceptado) y 0019 (propuesto, varias PC).
+- **Hecho:** adapter `integrations/sqlite.rs` (WAL, migraciones numeradas, copia previa, rechazo de bases más nuevas); esquema v2 (fases, tarjetas, dependencias, decisiones, tarjeta↔decisión, eventos); `features/hive/board.rs` con las reglas (no avanzar con dependencias pendientes o decisiones abiertas, ciclos rechazados, terminar libera dependientes, decidir libera en cadena, una decisión no concede permisos); `chxstudio hive card|decision|import-vyro` (exige la extensión activa); importador de solo lectura de `.vyro/tasks.json` y `docs/DECISIONS.json` (idempotente; probado con Vyro real: 19 tarjetas, 22 dependencias, 10 decisiones).
+- **Arreglo relacionado:** guardar `studio-preferences.json` conserva las claves que la versión en ejecución no conoce (dos ventanas o una versión vieja ya no borran la activación).
+- **Verificado en Linux:** fmt, clippy estricto, 694 + 36 + 6 + 22 pruebas y build `cli`. **No verificado:** Windows/macOS, y el Kanban en columnas está implementado pero no visto en pantalla.
+- **Panel de Studio (C2):** el panel de Colmena ya lista las decisiones que esperan a la persona (elegir opción o descartar) y las tarjetas por estado (crear, mover ◀ ▶); llama a `board.rs` fuera del hilo de la UI. Sin verificar visualmente aún; no es un Kanban de columnas (es una lista por estado en la barra lateral).
+- **Siguiente:** vista Kanban ancha, dependencias/bloqueos desde la UI; C2.5 hecha vía `hive decision await` (empuje al chat pendiente); luego C3 (RAG léxico FTS5), C4, C5, C6 y C7.
+
+## Nodo local, acceso remoto y app web: H0–H5 hechas (2026-11-21)
+
+- **Qué existe** (todo en `dev`; ver [ROADMAP-HIBRIDO.md](ROADMAP-HIBRIDO.md) y [ADR 0017](adr/0017-local-node-and-remote-access.md)):
+  - `crates/chxchx-protocol`: tipos del contrato (trabajos, eventos, respuestas, dispositivos, roles). Compila a WASM.
+  - `features/jobs`: cola persistente (instantánea + diario), `JobRunner` con idempotencia, cancelación, tope de 50 en cola y respuestas a permisos; los turnos de agente corren como trabajos. `chxstudio jobs run|list|show`.
+  - **Nodo** (feature `node`, ya en el build por defecto y en los paquetes de release desde 2026-11-21; el comando es opt-in, nada lo arranca solo): `node start|status|stop`, API v1 en `127.0.0.1`, eventos por WebSocket, `node pair|devices|revoke|audit`, `node remote status|enable|disable` con Tailscale. Presupuestos medidos: 10,4 MiB en reposo, 0 de CPU, `health` p95 1,13 ms.
+  - **App web** (`apps/remote`, Dioxus/WASM, 610 KB comprimida) servida por el nodo en `/`: proyectos, chat en vivo con permisos y preguntas, trabajos, dispositivos y ajustes; instalable, sin red al arrancar y con reconexión. QR de vinculación en `node pair`.
+- **Seguridad:** [NODE-SECURITY.md](NODE-SECURITY.md) (autorrevisión; riesgos aceptados y lo abierto).
+- **Verificado:** Linux (18 + 509 + 6 + 22 pruebas, tres pasadas; clippy con `--features node`; builds por defecto y `cli`; WASM) y de punta a punta con Tailscale 1.104.7 real pasando por la tailnet desde la propia PC.
+- **Cliente web:** 26 pasos de navegador en Chromium 139 (`apps/remote/e2e`); carga 0,89 s (4G típico) y 2,49 s (Slow 4G).
+- **No verificado:** el cliente en Safari/iOS y Firefox, prueba desde otra red (celular con datos móviles), Windows (ACL del token y archivos) y macOS, Codex/OpenCode/Claude reales a través del nodo, CI remoto de los últimos pushes.
+- **H5:** Studio delega turnos al nodo (opt-in en Ajustes → Nodo local, que también inicia/detiene el nodo y gestiona dispositivos) y `node service install|status|uninstall` lo instala como servicio de usuario (verificado en Linux; macOS y Windows sin verificar). El nodo guarda el error de arranque en `start.log` de su carpeta.
+- **H6:** `manager status|plan|apply|update|watch|recover|keygen`: inventario, supervisión con backoff y corte, recuperación en lista cerrada, actualización firmada con vuelta atrás (solo Linux x86_64; clave pública publicada) y auto-ajuste de concurrencia. `v0.7.1` estable se publicó el 2026-11-22; su manifiesto contiene 12 assets con sus SHA-256 y la firma Ed25519 valida con la clave del repo. Hallazgo de compatibilidad: el actualizador incluido en `v0.6.3` requiere `asset.cli-wheel`/`sha256.cli-wheel`, retirados al pasar a `agent-adapter-wheel`, y por eso da «El manifiesto de Studio está incompleto» antes de cambiar archivos; la firma no es la causa. Hay que hacer esa migración una vez con `install.sh --update`. En las versiones nuevas, Studio solo consulta la etiqueta y abre la página; Windows/macOS usan instaladores. Ver HANDOFF.
+- **Herramientas requeridas (PR #36, `vdev` → `dev`):** el instalador prepara un bundle por plataforma con Basic Memory `1.0.0`, Serena `2.1.0`, locks con hashes, wheels, `uv` y Python 3.12/3.13. `tools install --bundle` actualiza instalaciones anteriores sin red y conserva los intérpretes en datos de usuario. Se construyó el bundle Linux real y se verificó la instalación/actualización offline, incluidos shims viejos. Los instaladores de consola verifican el SHA; el instalador gráfico Linux/macOS y el MSI incluyen el bundle. Windows/macOS siguen pendientes del CI nativo y PowerShell no está disponible en esta máquina. Ver HANDOFF.
+- **Siguiente:** probar con un teléfono real y completar la QA de Windows/macOS según [TEST-PENDIENTES.md](TEST-PENDIENTES.md); H7 queda fuera del plan.
+
+## `old-version/` eliminada; empaquetado con el servicio de agentes (2026-11-19)
+
+- **`old-version/` ya no existe** (CLI Python, sus 560 tests, `uv.lock`, scripts). Lo que seguía vivo se movió o se reemplazó: `install.sh`, `install.ps1` y `release_assets.py` están en `packaging/` con sus tests (39); el servicio `services/agent-adapter/` (50 tests) sustituye al *wheel* del CLI heredado; `chxstudio tools install` (Rust) sustituye a `chxstudio install` de Python (Basic Memory y Serena con `uv tool install`, con detección del `uv.exe` y la carpeta `tools` del MSI).
+- Instaladores: **se retiró `--cli-only`** (`-CliOnly` en PowerShell) porque instalaba el CLI Python como comando; el paquete completo ya trae `chxstudio` y `chxchx`. El wheel del manifiesto pasa a `agent-adapter-wheel` (`chxchx_agent_adapter-*`), el binario instalado es `.venv/bin/chxchx-agent-adapter` y las variables de los launchers y shims, `CHXCHX_AGENT_ADAPTER`. La versión del release se lee de `Cargo.toml`.
+- Windows: el lanzador `chxchx-python-helper` pasó a `chxchx-agent-adapter` (`python -m chxchx_agent_adapter`, feature `agent-adapter-launcher`); `build_windows_msi.ps1` empaqueta el wheel del servicio (sin dependencias de terceros), la acción del MSI `InstallRequiredTools` ejecuta `bin\chxstudio.exe tools install`, y `test_windows_msi.ps1` / `verify_windows_binaries.ps1` comprueban el nuevo lanzador. `release.yml` construye el wheel del servicio (`agent-adapter-wheel`), ya no compara versiones con un pyproject y ejecuta los tests de `packaging/`.
+- Verificado en Linux: formato, Clippy estricto, `cargo test --locked` (376 unitarias, 6 catálogo, 22 flujos), `cargo check` de los builds `cli` y `agent-adapter-launcher`, `pytest` del servicio (50) y de `packaging/tests` (39: `install.sh` completo con `uv` y release falsos, manifiesto y generador del MSI). **No verificado: `install.ps1`, `build_windows_msi.ps1`, `test_windows_msi.ps1` ni el MSI (solo PowerShell en el runner de Windows), ni un release real con el servicio empaquetado, ni macOS.** `install.ps1` conserva ramas `$CliOnly` inalcanzables que conviene limpiar al probarlo en Windows.
+- Siguiente: ejecutar `release.yml` a mano (`publish` desactivado) y revisar los artefactos y los instaladores en Windows y macOS; probar el servicio con Codex y OpenCode reales; QA nativa.
+
+## Ruta heredada del chat retirada; qué falta para borrar `old-version/` (2026-11-19)
+
+- Rust ya no usa el CLI Python para nada en tiempo de ejecución: se eliminó el protocolo heredado del chat (sondeo, lanzamiento y control de `chxstudio agent chat`), `find_cli`/`legacy_cli`/`supports_chat` y el plumbing `cli` de Studio. Claude corre desde Rust; Codex y OpenCode, desde `services/agent-adapter/`, y sin el servicio el chat dice cómo conseguirlo (`uv sync` en `services/agent-adapter` en un checkout, o `CHXCHX_AGENT_ADAPTER`). Los tests Studio de OpenCode usan un servicio falso. Verificado en Linux: formato, Clippy estricto y 371 unitarias estables en tres ejecuciones.
+- **Lo que queda para poder borrar `old-version/`: empaquetado y release.** Decisiones del mantenedor: el actualizador solo avisa y abre la descarga (hecho), y el servicio viaja con su propio runtime. Hallazgos al intentarlo (no se tocó nada de esto, se revirtió un intento a medias):
+  1. `old-version/scripts/install.sh` (687 líneas) e `install.ps1` (532) instalan el *wheel* del CLI Python en un `.venv` con `uv` y exportan `CHXSTUDIO_CLI`. Hay que cambiarlo por el wheel del servicio (`chxchx_agent_adapter-*`, binario `chxchx-agent-adapter`, variable `CHXCHX_AGENT_ADAPTER`, clave de manifiesto `agent-adapter-wheel`).
+  2. El modo `--cli-only` de los instaladores instala **el CLI Python como comando `chxstudio`**; hay que reemplazarlo por los binarios Rust del paquete sin la app de escritorio.
+  3. Los instaladores ejecutan `chxstudio install` (Python, `integrations/installers.py`) para instalar Basic Memory y Serena con `uv tool install`; ese comando se retiró del CLI, así que hace falta un equivalente Rust (por ejemplo `chxstudio tools install`) o que el instalador llame a `uv` directamente.
+  4. `release_assets.py` toma la versión de `old-version/pyproject.toml` y empaqueta el *wheel* `cli-wheel`; la versión debe venir de `Cargo.toml`. `release.yml` compara versiones con el pyproject, construye el wheel en `old-version` y ejecuta los tests de instaladores allí.
+  5. MSI de Windows: `scripts/build_windows_msi.ps1` empaqueta un runtime Python privado con el wheel heredado y `src/bin/chxchx-python-helper.rs` lo lanza (`python -c "from chxchx_tech_lead.cli import app"`); debe pasar a `python -m chxchx_agent_adapter` como `chxchx-agent-adapter.exe` (el adapter Rust ya busca ese nombre junto al binario). Afecta también a `generate_windows_msi_wxs.py`, `test_windows_msi.ps1`, `verify_windows_binaries.ps1`, `build.rs` y `Cargo.toml`.
+  6. `src/interfaces/installer.rs` incrusta `old-version/scripts/install.sh` con `include_str!`.
+  Los scripts y sus tests (`old-version/tests/installers`) deben moverse a `packaging/`. Los instaladores de Linux/macOS se pueden probar con `pytest`; los de Windows (PowerShell/MSI) solo se verifican en el runner de Windows, así que conviene hacerlo con CI a mano.
+- Después: borrar `old-version/` (y su `uv.lock`, tests y `.venv`), actualizar README/MANUAL y `.gitignore`.
+
+## Actualizador de Studio en Rust: avisa y abre la descarga (2026-11-19)
+
+- `integrations/studio_update.rs` ya no usa el CLI Python: lee el último release por la redirección de `github.com/chxchx-dev/chxchx-tech-lead/releases/latest` con el `curl` del sistema (solo HTTPS, 15 s, sin token ni API), compara versiones (un prerelease es anterior a su release) y abre la página del release con el abridor del sistema (`xdg-open`, `open`, `rundll32`); solo abre páginas de los releases del proyecto. Studio muestra "Hay una versión nueva · Ver la descarga". No reemplaza binarios: se instala con los instaladores del release. Comprobado contra GitHub real (devuelve `v0.6.3`).
+- Verificado en Linux: formato, Clippy estricto y `cargo test --locked` (381 unitarias, 6 catálogo, 21 flujos).
+- Con esto el CLI Python ya solo lo usa la ruta heredada del chat (Codex/OpenCode sin servicio). Siguiente: empaquetar el servicio con su runtime en el release, retirar esa ruta y las piezas de `old-version/` del flujo de release.
+
+## Comandos centrales portados y heredados retirados (2026-11-19)
+
+- Portados a Rust: `projects switch ALIAS [--dry-run]` (suspende los workspaces activos de los demás proyectos registrados, activa el destino con su trust y recuerda `last_project` con backup del registro; comprueba el trust del destino antes de suspender nada) y `workspace errors [PATH] [--limit N]` / `workspace report-error` (registro acotado a 200 entradas en `cache/errors.jsonl`, con recorte y redacción de secretos —corregida una fuga del original con `Authorization: Bearer <token>`—, escritura atómica y sin seguir enlaces). Los fallos de `workspace start/resume` y `projects switch` quedan registrados.
+- Retirados (ya no se delegan al CLI Python; dicen dónde vive ahora la función): `run`/`attach`/`stop` → `workspace start|stop` o Studio; `ci`, `deploy` → sin reemplazo; `editor` → Studio; `bridge` → contrato interno del Studio anterior; `install`/`setup` → `init . --apply` o el instalador visual; `sync` → `projects sync`; `skill`/`pack`/`mod` → plurales; `workspace attach|terminal|open` → terminales del Studio (no hay Zellij); `workspace status|handoff`, `projects prepare`; `agent add|start|attach|preflight|list|status|chat|chat-handoff` → Studio/TUI (`agent chat-state` sigue).
+- Verificado en Linux: formato, Clippy estricto, `cargo test --locked` (378 unitarias, 6 catálogo, 21 flujos) y los builds `cli` y `cli tui` sin avisos. Sin CI remota de este cambio.
+- Quedan dos usos del CLI Python: el actualizador de Studio (`bridge studio-update`, atado al formato de release actual: manifiesto, paquetes y wheel del CLI) y la ruta heredada del chat para Codex/OpenCode cuando no se encuentra el servicio. Ambos se retiran con el rediseño del release (paso 4 del plan anterior), que necesita decidir cómo se actualiza el producto.
+
+## `old-version/` eliminada; empaquetado con el servicio de agentes (2026-11-19)
+
+- **`old-version/` ya no existe** (CLI Python, sus 560 tests, `uv.lock`, scripts). Lo que seguía vivo se movió o se reemplazó: `install.sh`, `install.ps1` y `release_assets.py` están en `packaging/` con sus tests (39); el servicio `services/agent-adapter/` (50 tests) sustituye al *wheel* del CLI heredado; `chxchx-tech tools install` (Rust) sustituye a `chxchx-tech install` de Python (Basic Memory y Serena con `uv tool install`, con detección del `uv.exe` y la carpeta `tools` del MSI).
+- Instaladores: **se retiró `--cli-only`** (`-CliOnly` en PowerShell) porque instalaba el CLI Python como comando; el paquete completo ya trae `chxchx-tech` y `chxchx`. El wheel del manifiesto pasa a `agent-adapter-wheel` (`chxchx_agent_adapter-*`), el binario instalado es `.venv/bin/chxchx-agent-adapter` y las variables de los launchers y shims, `CHXCHX_AGENT_ADAPTER`. La versión del release se lee de `Cargo.toml`.
+- Windows: el lanzador `chxchx-python-helper` pasó a `chxchx-agent-adapter` (`python -m chxchx_agent_adapter`, feature `agent-adapter-launcher`); `build_windows_msi.ps1` empaqueta el wheel del servicio (sin dependencias de terceros), la acción del MSI `InstallRequiredTools` ejecuta `bin\chxchx-tech.exe tools install`, y `test_windows_msi.ps1` / `verify_windows_binaries.ps1` comprueban el nuevo lanzador. `release.yml` construye el wheel del servicio (`agent-adapter-wheel`), ya no compara versiones con un pyproject y ejecuta los tests de `packaging/`.
+- Verificado en Linux: formato, Clippy estricto, `cargo test --locked` (376 unitarias, 6 catálogo, 22 flujos), `cargo check` de los builds `cli` y `agent-adapter-launcher`, `pytest` del servicio (50) y de `packaging/tests` (39: `install.sh` completo con `uv` y release falsos, manifiesto y generador del MSI). **No verificado: `install.ps1`, `build_windows_msi.ps1`, `test_windows_msi.ps1` ni el MSI (solo PowerShell en el runner de Windows), ni un release real con el servicio empaquetado, ni macOS.** `install.ps1` conserva ramas `$CliOnly` inalcanzables que conviene limpiar al probarlo en Windows.
+- Siguiente: ejecutar `release.yml` a mano (`publish` desactivado) y revisar los artefactos y los instaladores en Windows y macOS; probar el servicio con Codex y OpenCode reales; QA nativa.
+
+## Ruta heredada del chat retirada; qué falta para borrar `old-version/` (2026-11-19)
+
+- Rust ya no usa el CLI Python para nada en tiempo de ejecución: se eliminó el protocolo heredado del chat (sondeo, lanzamiento y control de `chxchx-tech agent chat`), `find_cli`/`legacy_cli`/`supports_chat` y el plumbing `cli` de Studio. Claude corre desde Rust; Codex y OpenCode, desde `services/agent-adapter/`, y sin el servicio el chat dice cómo conseguirlo (`uv sync` en `services/agent-adapter` en un checkout, o `CHXCHX_AGENT_ADAPTER`). Los tests Studio de OpenCode usan un servicio falso. Verificado en Linux: formato, Clippy estricto y 371 unitarias estables en tres ejecuciones.
+- **Lo que queda para poder borrar `old-version/`: empaquetado y release.** Decisiones del mantenedor: el actualizador solo avisa y abre la descarga (hecho), y el servicio viaja con su propio runtime. Hallazgos al intentarlo (no se tocó nada de esto, se revirtió un intento a medias):
+  1. `old-version/scripts/install.sh` (687 líneas) e `install.ps1` (532) instalan el *wheel* del CLI Python en un `.venv` con `uv` y exportan `CHXCHX_TECH_CLI`. Hay que cambiarlo por el wheel del servicio (`chxchx_agent_adapter-*`, binario `chxchx-agent-adapter`, variable `CHXCHX_AGENT_ADAPTER`, clave de manifiesto `agent-adapter-wheel`).
+  2. El modo `--cli-only` de los instaladores instala **el CLI Python como comando `chxchx-tech`**; hay que reemplazarlo por los binarios Rust del paquete sin la app de escritorio.
+  3. Los instaladores ejecutan `chxchx-tech install` (Python, `integrations/installers.py`) para instalar Basic Memory y Serena con `uv tool install`; ese comando se retiró del CLI, así que hace falta un equivalente Rust (por ejemplo `chxchx-tech tools install`) o que el instalador llame a `uv` directamente.
+  4. `release_assets.py` toma la versión de `old-version/pyproject.toml` y empaqueta el *wheel* `cli-wheel`; la versión debe venir de `Cargo.toml`. `release.yml` compara versiones con el pyproject, construye el wheel en `old-version` y ejecuta los tests de instaladores allí.
+  5. MSI de Windows: `scripts/build_windows_msi.ps1` empaqueta un runtime Python privado con el wheel heredado y `src/bin/chxchx-python-helper.rs` lo lanza (`python -c "from chxchx_tech_lead.cli import app"`); debe pasar a `python -m chxchx_agent_adapter` como `chxchx-agent-adapter.exe` (el adapter Rust ya busca ese nombre junto al binario). Afecta también a `generate_windows_msi_wxs.py`, `test_windows_msi.ps1`, `verify_windows_binaries.ps1`, `build.rs` y `Cargo.toml`.
+  6. `src/interfaces/installer.rs` incrusta `old-version/scripts/install.sh` con `include_str!`.
+  Los scripts y sus tests (`old-version/tests/installers`) deben moverse a `packaging/`. Los instaladores de Linux/macOS se pueden probar con `pytest`; los de Windows (PowerShell/MSI) solo se verifican en el runner de Windows, así que conviene hacerlo con CI a mano.
+- Después: borrar `old-version/` (y su `uv.lock`, tests y `.venv`), actualizar README/MANUAL y `.gitignore`.
+
+## Actualizador de Studio en Rust: avisa y abre la descarga (2026-11-19)
+
+- `integrations/studio_update.rs` ya no usa el CLI Python: lee el último release por la redirección de `github.com/chxchx-dev/chxchx-tech-lead/releases/latest` con el `curl` del sistema (solo HTTPS, 15 s, sin token ni API), compara versiones (un prerelease es anterior a su release) y abre la página del release con el abridor del sistema (`xdg-open`, `open`, `rundll32`); solo abre páginas de los releases del proyecto. Studio muestra "Hay una versión nueva · Ver la descarga". No reemplaza binarios: se instala con los instaladores del release. Comprobado contra GitHub real (devuelve `v0.6.3`).
+- Verificado en Linux: formato, Clippy estricto y `cargo test --locked` (381 unitarias, 6 catálogo, 21 flujos).
+- Con esto el CLI Python ya solo lo usa la ruta heredada del chat (Codex/OpenCode sin servicio). Siguiente: empaquetar el servicio con su runtime en el release, retirar esa ruta y las piezas de `old-version/` del flujo de release.
+
+## Comandos centrales portados y heredados retirados (2026-11-19)
+
+- Portados a Rust: `projects switch ALIAS [--dry-run]` (suspende los workspaces activos de los demás proyectos registrados, activa el destino con su trust y recuerda `last_project` con backup del registro; comprueba el trust del destino antes de suspender nada) y `workspace errors [PATH] [--limit N]` / `workspace report-error` (registro acotado a 200 entradas en `cache/errors.jsonl`, con recorte y redacción de secretos —corregida una fuga del original con `Authorization: Bearer <token>`—, escritura atómica y sin seguir enlaces). Los fallos de `workspace start/resume` y `projects switch` quedan registrados.
+- Retirados (ya no se delegan al CLI Python; dicen dónde vive ahora la función): `run`/`attach`/`stop` → `workspace start|stop` o Studio; `ci`, `deploy` → sin reemplazo; `editor` → Studio; `bridge` → contrato interno del Studio anterior; `install`/`setup` → `init . --apply` o el instalador visual; `sync` → `projects sync`; `skill`/`pack`/`mod` → plurales; `workspace attach|terminal|open` → terminales del Studio (no hay Zellij); `workspace status|handoff`, `projects prepare`; `agent add|start|attach|preflight|list|status|chat|chat-handoff` → Studio/TUI (`agent chat-state` sigue).
+- Verificado en Linux: formato, Clippy estricto, `cargo test --locked` (378 unitarias, 6 catálogo, 21 flujos) y los builds `cli` y `cli tui` sin avisos. Sin CI remota de este cambio.
+- Quedan dos usos del CLI Python: el actualizador de Studio (`bridge studio-update`, atado al formato de release actual: manifiesto, paquetes y wheel del CLI) y la ruta heredada del chat para Codex/OpenCode cuando no se encuentra el servicio. Ambos se retiran con el rediseño del release (paso 4 del plan anterior), que necesita decidir cómo se actualiza el producto.
+
 ## Servicio de agentes y plan para retirar `old-version/` (2026-11-19)
 
 - Decisión del mantenedor: Python/C++ no se erradican; donde aporten, viven como servicios bajo `services/<nombre>/` con contrato versionado y se conectan desde un adapter Rust. Lo que sobra se porta a Rust o se retira explícitamente, y `old-version/` se elimina.

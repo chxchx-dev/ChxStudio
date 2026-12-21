@@ -96,6 +96,12 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
         }
         Event::Listed(path, result) => match result {
             Ok(entries) => {
+                if entries.len() >= project_files::LIST_LIMIT {
+                    state.message = format!(
+                        "Carpeta muy grande: se muestran las primeras {} entradas",
+                        project_files::LIST_LIMIT
+                    );
+                }
                 editor.folders.insert(path, entries);
             }
             Err(error) => state.message = error,

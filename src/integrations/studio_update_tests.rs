@@ -35,6 +35,13 @@ fn versions_compare_by_number_and_a_prerelease_is_older_than_its_release() {
         ("0.10.0", "0.9.0", true),
         ("basura", "0.6.3", false),
         ("0.6", "0.6.3", false),
+        ("0.7.5-dev.10", "0.7.5-dev.9", true),
+        ("0.7.5-dev.9", "0.7.5-dev.10", false),
+        ("0.7.5-dev.2", "0.7.5-dev.2", false),
+        ("0.7.5", "0.7.5-dev.30", true),
+        ("0.7.5-dev.1", "0.7.4", true),
+        ("0.7.5-dev.1", "0.7.5", false),
+        ("0.7.4", "0.7.5-dev.1", false),
     ] {
         assert_eq!(is_newer(latest, current), newer, "{latest} vs {current}");
     }
@@ -42,21 +49,22 @@ fn versions_compare_by_number_and_a_prerelease_is_older_than_its_release() {
 
 #[test]
 fn the_check_reports_what_is_published_and_where() {
-    let info = check_with("0.6.3", || Ok("v0.7.0".into())).unwrap();
+    let base = "https://github.com/chxchx-dev/ChxStudio/releases".to_owned();
+    let info = check_with_releases_url("0.7.3", || Ok("v0.7.4".into()), base.clone()).unwrap();
     assert!(info.available);
     assert_eq!(
         (info.current.as_str(), info.latest.as_str()),
-        ("0.6.3", "0.7.0")
+        ("0.7.3", "0.7.4")
     );
     assert_eq!(
         info.url,
-        "https://github.com/chxchx-dev/chxchx-tech-lead/releases/tag/v0.7.0"
+        "https://github.com/chxchx-dev/ChxStudio/releases/tag/v0.7.4"
     );
 
-    let same = check_with("0.7.0", || Ok("v0.7.0".into())).unwrap();
+    let same = check_with_releases_url("0.7.4", || Ok("v0.7.4".into()), base.clone()).unwrap();
     assert!(!same.available);
     assert_eq!(
-        check_with("0.7.0", || Err("sin red".into())).unwrap_err(),
+        check_with_releases_url("0.7.3", || Err("sin red".into()), base).unwrap_err(),
         "sin red"
     );
 }
@@ -99,4 +107,41 @@ fn the_installer_download_targets_the_checked_version_and_platform() {
     }
     assert!(installer_url(base, &url, "windows", "aarch64").is_err());
     assert!(installer_url(base, &format!("{url}/extra"), "windows", "x86_64").is_err());
+}
+
+#[test]
+fn a_build_knows_its_channel_from_its_version() {
+    assert_eq!(Channel::of("0.7.4"), Channel::Stable);
+    assert_eq!(Channel::of("0.7.5-dev.3"), Channel::Dev);
+}
+
+#[test]
+fn a_dev_tag_names_its_version_and_is_offered_to_dev_builds_only_when_newer() {
+    assert_eq!(tag_version("dev-0.7.5-dev.5"), "0.7.5-dev.5");
+    assert_eq!(tag_version("v0.7.4"), "0.7.4");
+    let base = "https://github.com/o/r/releases".to_owned();
+    let newer =
+        check_with_releases_url("0.7.5-dev.4", || Ok("dev-0.7.5-dev.5".into()), base.clone())
+            .unwrap();
+    assert!(newer.available);
+    assert_eq!(newer.latest, "0.7.5-dev.5");
+    assert_eq!(
+        newer.url,
+        "https://github.com/o/r/releases/tag/dev-0.7.5-dev.5"
+    );
+    let same =
+        check_with_releases_url("0.7.5-dev.5", || Ok("dev-0.7.5-dev.5".into()), base).unwrap();
+    assert!(!same.available);
+}
+
+#[test]
+fn a_dev_release_page_and_installer_resolve_like_a_stable_one() {
+    let base = "https://github.com/o/r/releases";
+    let url = format!("{base}/tag/dev-0.7.5-dev.5");
+    assert_eq!(release_tag(base, &url).unwrap(), "dev-0.7.5-dev.5");
+    assert!(release_tag(base, &format!("{base}/tag/dev-basura")).is_err());
+    assert_eq!(
+        installer_url(base, &url, "linux", "x86_64").unwrap(),
+        format!("{base}/download/dev-0.7.5-dev.5/chxstudio-installer-linux-x86_64.tar.gz")
+    );
 }

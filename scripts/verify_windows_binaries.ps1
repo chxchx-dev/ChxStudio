@@ -10,8 +10,7 @@ if ($LASTEXITCODE -ne 0) { throw "cargo metadata falló ($LASTEXITCODE)." }
 $metadata = $metadataJson | ConvertFrom-Json
 $version = ($metadata.packages | Where-Object name -eq 'chxstudio' | Select-Object -First 1).version
 if (-not $version) { throw 'No se encontró la versión del paquete chxstudio.' }
-$numericVersion = ($version -split '[+-]', 2)[0]
-$expectedFileVersion = $numericVersion
+$expectedFileVersion = $version
 
 $kitRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
 $manifestTool = Get-ChildItem -LiteralPath $kitRoot -Filter mt.exe -Recurse -ErrorAction SilentlyContinue |

@@ -11,6 +11,10 @@ use iced::widget::{column, text_input};
 pub(super) mod connection;
 #[path = "studio_settings_data.rs"]
 pub(super) mod data;
+#[cfg(feature = "dev-admin")]
+#[rustfmt::skip]
+#[path = "studio_settings_dev.rs"]
+pub(super) mod dev;
 #[path = "studio_settings_extensions.rs"]
 pub(super) mod extensions;
 #[path = "studio_settings_identity.rs"]
@@ -37,6 +41,8 @@ pub(super) struct State {
     remote: remote::State,
     #[cfg(feature = "node")]
     service: service::State,
+    #[cfg(feature = "dev-admin")]
+    dev: dev::State,
     /// The action whose new shortcut is being recorded.
     capturing: Option<Action>,
     accent_input: String,
@@ -74,6 +80,8 @@ pub(super) enum Event {
     Remote(remote::Event),
     #[cfg(feature = "node")]
     Service(service::Event),
+    #[cfg(feature = "dev-admin")]
+    Dev(dev::Event),
 }
 
 /// The next interface size up (`step` > 0) or down, within the sizes Settings offers.
@@ -118,6 +126,8 @@ pub(super) fn update(state: &mut Dashboard, event: Event) -> Task<Message> {
         Event::Remote(event) => return remote::update(state, event),
         #[cfg(feature = "node")]
         Event::Service(event) => return service::update(state, event),
+        #[cfg(feature = "dev-admin")]
+        Event::Dev(event) => return dev::update(state, event),
         Event::Theme(id) => {
             state.session.edit(|p| p.appearance.theme = id);
         }
@@ -286,6 +296,7 @@ pub(super) fn view(state: &Dashboard) -> Element<'_, Message> {
         data::card(state),
         remote_card(state),
         service_card(state),
+        dev_card(state),
         section_title(
             "keyboard",
             "Atajos de teclado",
@@ -634,6 +645,17 @@ fn service_card(state: &Dashboard) -> Element<'_, Message> {
 
 #[cfg(not(feature = "node"))]
 fn service_card(_: &Dashboard) -> Element<'_, Message> {
+    Space::new().into()
+}
+
+/// The development card; only builds with `dev-admin` have one, and it only draws where it is enabled.
+#[cfg(feature = "dev-admin")]
+fn dev_card(state: &Dashboard) -> Element<'_, Message> {
+    dev::card(state)
+}
+
+#[cfg(not(feature = "dev-admin"))]
+fn dev_card(_: &Dashboard) -> Element<'_, Message> {
     Space::new().into()
 }
 

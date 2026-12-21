@@ -11,13 +11,22 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $Commit -notmatch '^[0-9a-f]{40}$') {
-    throw 'El test MSI requiere versión X.Y.Z y SHA completo.'
+if ($Channel -eq 'stable') {
+    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'El test MSI estable requiere versión X.Y.Z.' }
+    $MsiVersion = $Version
+} else {
+    if ($Version -notmatch '^(?<msi>[0-9]+\.[0-9]+\.[0-9]+)-dev\.[0-9]+$') {
+        throw 'El test MSI experimental requiere versión X.Y.Z-dev.N.'
+    }
+    $MsiVersion = $Version.Split('-')[0]
+}
+if ($Commit -notmatch '^[0-9a-f]{40}$') {
+    throw 'El test MSI requiere un SHA completo.'
 }
 
-$UpdateVersion = $Version
+$UpdateVersion = $MsiVersion
 if ($Channel -eq 'stable') {
-    $VersionParts = @($Version.Split('.') | ForEach-Object { [int]$_ })
+    $VersionParts = @($MsiVersion.Split('.') | ForEach-Object { [int]$_ })
     if ($VersionParts[2] -ge 65535) { throw 'No se puede calcular una versión MSI de actualización.' }
     $VersionParts[2]++
     $UpdateVersion = $VersionParts -join '.'

@@ -30,6 +30,18 @@ pub fn record(message: &str) -> Option<PathBuf> {
         .append(true)
         .open(&path)
         .ok()?;
+    // The local super-admin tool remembers it too (nothing happens unless it was enabled on this PC).
+    super::dev_capture::error(
+        if message.starts_with("panic:") {
+            "panic"
+        } else {
+            "startup"
+        },
+        "studio",
+        message.trim(),
+        "",
+        &serde_json::json!({}),
+    );
     writeln!(
         file,
         "[{seconds}] chxstudio {}: {}",

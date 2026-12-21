@@ -17,6 +17,42 @@ pub struct Info {
 }
 
 /// The page of the releases: the product's, or the ones the person chose in Ajustes → Conexión.
+/// Which line of releases a build belongs to. Stable and dev are two separate installs of the same
+/// product: each one only ever updates inside its own line, and the build says which one it is by
+/// its version (`X.Y.Z-dev.N` is dev).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Dev,
+}
+
+impl Channel {
+    pub fn of(version: &str) -> Self {
+        if version.contains("-dev.") {
+            Self::Dev
+        } else {
+            Self::Stable
+        }
+    }
+
+    pub fn current() -> Self {
+        Self::of(env!("CARGO_PKG_VERSION"))
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "Estable (LTS)",
+            Self::Dev => "Desarrollo",
+        }
+    }
+}
+
+/// The version a release tag names: `v0.7.4` and `dev-0.7.5-dev.5` carry `0.7.4` and `0.7.5-dev.5`.
+pub(super) fn tag_version(tag: &str) -> &str {
+    tag.strip_prefix("dev-")
+        .unwrap_or_else(|| tag.trim_start_matches('v'))
+}
+
 pub fn releases_url() -> String {
     let source = crate::features::connection::load();
     format!(
@@ -68,8 +104,33 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
             (true, false) => true,
             (false, true) => false,
             (true, true) => false,
-            (false, false) => a_pre > b_pre,
+            (false, false) => pre_release_newer(&a_pre, &b_pre),
         },
+    }
+}
+
+/// Orders pre-release suffixes the way semver does: dot-separated fields, numbers compared as
+/// numbers (`dev.10` is newer than `dev.9`) and a numeric field older than a textual one.
+fn pre_release_newer(latest: &str, current: &str) -> bool {
+    let mut a = latest.split('.');
+    let mut b = current.split('.');
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return false,
+            (Some(_), None) => return true,
+            (None, Some(_)) => return false,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order == Ordering::Greater;
+                }
+            }
+        }
     }
 }
 
@@ -78,12 +139,20 @@ pub fn check_with(
     current: &str,
     latest_tag: impl FnOnce() -> Result<String, String>,
 ) -> Result<Info, String> {
+    check_with_releases_url(current, latest_tag, releases_url())
+}
+
+fn check_with_releases_url(
+    current: &str,
+    latest_tag: impl FnOnce() -> Result<String, String>,
+    base_url: String,
+) -> Result<Info, String> {
     let tag = latest_tag()?;
-    let latest = tag.trim_start_matches('v').to_owned();
+    let latest = tag_version(&tag).to_owned();
     Ok(Info {
         current: current.to_owned(),
         available: is_newer(&latest, current),
-        url: format!("{}/tag/{tag}", releases_url()),
+        url: format!("{base_url}/tag/{tag}"),
         latest,
     })
 }
@@ -122,7 +191,11 @@ fn latest_tag() -> Result<String, String> {
 
 /// Whether a newer release is published. Blocking: run it off the UI thread.
 pub fn check() -> Result<Info, String> {
-    check_with(env!("CARGO_PKG_VERSION"), latest_tag)
+    let current = env!("CARGO_PKG_VERSION");
+    match Channel::of(current) {
+        Channel::Stable => check_with(current, latest_tag),
+        Channel::Dev => check_with(current, super::self_update::latest_dev_tag),
+    }
 }
 
 /// Installer asset names match packaging/release_assets.py.
@@ -142,7 +215,9 @@ pub fn has_installer() -> bool {
 
 fn release_tag<'a>(base: &str, url: &'a str) -> Result<&'a str, String> {
     url.strip_prefix(&format!("{base}/tag/"))
-        .filter(|tag| parse_tag(url).is_ok_and(|parsed| parsed == *tag) && parts(tag).is_some())
+        .filter(|tag| {
+            parse_tag(url).is_ok_and(|parsed| parsed == *tag) && parts(tag_version(tag)).is_some()
+        })
         .ok_or_else(|| "La dirección de la descarga no es de los releases del proyecto.".into())
 }
 

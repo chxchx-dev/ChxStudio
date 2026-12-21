@@ -3,6 +3,8 @@ use crate::features::project_setup::ProjectInitPlan;
 use iced::widget::{Space, button, container, row, text};
 use iced::{Element, Fill, Task};
 
+#[path = "studio_about.rs"]
+mod about;
 #[path = "studio_actions.rs"]
 mod actions;
 #[path = "studio_agents.rs"]
@@ -142,6 +144,7 @@ struct Dashboard {
     local: local::State,
     connectors: connectors::State,
     update: update::State,
+    about: about::State,
     terminal: terminal::State,
     agents: agents::State,
     editor: editor::State,
@@ -181,6 +184,7 @@ enum Message {
     Local(local::Event),
     Connectors(connectors::Event),
     Update(update::Event),
+    About(about::Event),
     Panes(panes::Event),
     /// A reader thread has data (terminal output, an agent's answer).
     Wake,
@@ -294,6 +298,7 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
                 local: local::State::default(),
                 connectors: connectors::State::default(),
                 update: update::State::default(),
+                about: about::State::default(),
                 panes: panes::State::default(),
                 editor: editor::State::new(),
                 explorer: explorer::State::default(),
@@ -320,7 +325,12 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
                 mcp_busy: false,
                 pending: 0,
                 overview_loading: false,
-                message: warning.unwrap_or_default(),
+                message: if crate::features::dev_capture::super_admin() {
+                    "PC SUPER ADMIN: dev-admin está activo aquí. Studio puede mejorarse a sí mismo con tus instrucciones (Ajustes → Desarrollo)."
+                        .to_owned()
+                } else {
+                    warning.unwrap_or_default()
+                },
             };
             session::apply(&mut state);
             settings::apply(&state);
@@ -390,6 +400,15 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
                 } else {
                     Task::none()
                 },
+                #[cfg(feature = "dev-admin")]
+                if state.page == Page::Settings {
+                    settings::update(
+                        &mut state,
+                        settings::Event::Dev(settings::dev::Event::Refresh),
+                    )
+                } else {
+                    Task::none()
+                },
                 #[cfg(not(feature = "node"))]
                 Task::none(),
             ];
@@ -398,7 +417,14 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
         actions::update,
         ide::view,
     )
-    .title(|state: &Dashboard| format!("{} — ChxStudio", chrome::project_name(state)))
+    .title(|state: &Dashboard| {
+        let title = format!("{} — ChxStudio", chrome::project_name(state));
+        if crate::features::dev_capture::super_admin() {
+            format!("{title} · SUPER ADMIN")
+        } else {
+            title
+        }
+    })
     .theme(|_: &Dashboard| design::theme())
     .scale_factor(|state: &Dashboard| state.session.scale())
     .default_font(design::UI)
@@ -411,11 +437,12 @@ pub fn run_with_file(path: PathBuf, file: Option<PathBuf>) -> Result<(), String>
             icon: brand::window_icon(),
             ..Default::default()
         };
-        // Wayland finds the icon through the app id (it matches `chxstudio.desktop`): without one
-        // the desktop shows a generic letter instead of the logo.
+        // Wayland finds the icon through the app id (and the launcher with the same name): without
+        // one the desktop shows a generic letter instead of the logo.
         #[cfg(target_os = "linux")]
         {
-            window.platform_specific.application_id = "chxstudio".to_owned();
+            window.platform_specific.application_id =
+                crate::features::dev_capture::app_id().to_owned();
         }
         window
     })

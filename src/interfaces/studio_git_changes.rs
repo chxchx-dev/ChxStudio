@@ -138,13 +138,16 @@ pub(super) fn view(state: &Dashboard) -> Element<'_, Message> {
                 container(
                     row![
                         badge('S', design::tint_purple()),
-                        column![
+                        // Recortado a su columna: si el panel se estrecha el texto se corta
+                        // y no pasa bajo los botones; al ensancharlo se ve más.
+                        container(column![
                             text(&stash.message)
                                 .size(11)
                                 .wrapping(iced::widget::text::Wrapping::None),
                             text(ago(stash.time)).size(10).color(design::faint()),
-                        ]
-                        .width(Fill),
+                        ])
+                        .width(Fill)
+                        .clip(true),
                         small(
                             "arrow-up",
                             "Recuperar (quita el apartado)",

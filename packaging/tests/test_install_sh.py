@@ -61,6 +61,15 @@ def test_a_stable_install_sets_up_studio_the_command_and_the_app_menu(box, make_
     assert "quedó instalado" in result.stdout and "desinstalar" in result.stdout
 
 
+def test_a_stale_icon_cache_is_dropped_so_the_new_icon_shows(box, make_release) -> None:
+    cache = box.home / ".local/share/icons/hicolor/icon-theme.cache"
+    cache.parent.mkdir(parents=True)
+    cache.write_text("stale")
+    assert install(box, make_release()).returncode == 0
+    assert not cache.exists()
+    assert (box.home / ".local/share/icons/hicolor/256x256/apps/chxstudio.png").is_file()
+
+
 def test_installing_again_is_safe_and_update_needs_a_previous_install(box, make_release) -> None:
     release = make_release()
     refused = install(box, release, "--update")
@@ -84,7 +93,9 @@ def test_the_dev_preview_installs_next_to_stable_without_touching_it(box, make_r
     assert (box.home / ".local/opt/chxstudio/stable-0.5.0/bin/chxstudio-gui").is_file()
     assert "chxstudio 0.5.0" in box.command("chxstudio-gui").stdout and "chxstudio 0.5.1" in box.command("chxstudio-dev").stdout
     assert "Name=ChxStudio Dev\n" in (box.home / ".local/share/applications/chxstudio-dev.desktop").read_text()
-    assert box.command("chxstudio").stdout.startswith("chxstudio 0.5.1 ")  # the command follows the latest install
+    # Each channel is its own app: installing dev must not redirect the stable CLI.
+    assert box.command("chxstudio").stdout.startswith("chxstudio 0.5.0 ")
+    assert box.command("chxstudio-dev-cli").stdout.startswith("chxstudio 0.5.1")
 
 
 def test_a_tampered_download_is_rejected_before_anything_is_installed(box, make_release) -> None:
@@ -154,6 +165,28 @@ def test_uninstall_removes_only_what_chxchx_installed(box, make_release) -> None
     assert "No había nada instalado" in box.run("--uninstall").stdout  # a second uninstall is a no-op
 
 
+def test_uninstall_can_remove_a_single_channel(box, make_release) -> None:
+    assert install(box, make_release()).returncode == 0
+    assert install(box, make_release(version="0.5.1", channel="dev"), "--channel", "dev").returncode == 0
+    bin_dir = box.home / ".local/bin"
+
+    result = box.run("--uninstall", "--channel", "dev")
+
+    assert result.returncode == 0, result.stderr
+    assert not list((box.home / ".local/opt/chxstudio").glob("dev-*"))
+    assert list((box.home / ".local/opt/chxstudio").glob("stable-*"))
+    assert not (bin_dir / "chxstudio-dev").exists() and not (bin_dir / "chxstudio-dev-cli").exists()
+    assert (bin_dir / "chxstudio").exists() and (bin_dir / "chxstudio-gui").exists()
+    assert (box.home / ".local/share/applications/chxstudio.desktop").exists()
+    assert not (box.home / ".local/share/applications/chxstudio-dev.desktop").exists()
+    assert (box.home / ".local/share/icons/hicolor/256x256/apps/chxstudio.png").exists()
+
+    result = box.run("--uninstall", "--channel", "stable")
+
+    assert result.returncode == 0, result.stderr
+    assert not (bin_dir / "chxstudio").exists() and not (bin_dir / "chxstudio-gui").exists()
+
+
 def test_uninstall_ignores_look_alikes_that_are_not_managed(box) -> None:
     fake = box.home / ".local/opt/chxstudio/stable-9.9.9"
     fake.mkdir(parents=True)
@@ -168,14 +201,15 @@ def test_urls_follow_the_channel_and_version(box) -> None:
     def url(*args: str) -> str:
         env = box.env()
         env.pop("CHXSTUDIO_TEST_BASE", None)
+        env["CHXSTUDIO_TEST_DEV_VERSION"] = "0.5.1-dev.1"
         import subprocess
         return subprocess.run(["bash", str(Path(__file__).resolve().parents[2] / "packaging/install.sh"), "--print-urls", *args],
                               env=env, capture_output=True, text=True, timeout=30).stdout.strip()
 
-    releases = "https://github.com/chxchx-dev/chxchx-tech-lead/releases"
+    releases = "https://github.com/chxchx-dev/ChxStudio/releases"
     assert url() == f"{releases}/latest/download/studio-manifest.txt"
     assert url("--version", "0.5.0") == f"{releases}/download/v0.5.0/studio-manifest.txt"
-    assert url("--channel", "dev") == f"{releases}/download/studio-dev-preview/studio-manifest.txt"
+    assert url("--channel", "dev") == f"{releases}/download/dev-0.5.1-dev.1/studio-manifest.txt"
 
 
 @pytest.mark.parametrize(("args", "message"), [

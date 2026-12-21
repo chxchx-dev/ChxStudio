@@ -28,11 +28,6 @@ pub(crate) fn resolve(root: &Path, relative: &Path) -> Result<PathBuf, String> {
         let Component::Normal(name) = part else {
             return Err("La ruta debe permanecer dentro del proyecto".into());
         };
-        if name.to_string_lossy().starts_with(".env") {
-            return Err(
-                "Los archivos de entorno se mantienen fuera del editor y sus respaldos".into(),
-            );
-        }
         path.push(name);
         let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         if metadata.file_type().is_symlink() {
@@ -46,23 +41,28 @@ pub(crate) fn resolve(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+/// Environment files (`.env`, `.env.local`…): editable, but their backups are owner-only.
+#[cfg(unix)]
+fn is_environment_file(relative: &Path) -> bool {
+    relative
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(".env"))
+}
+
+/// Entries shown per folder; larger folders (`node_modules`…) are cut after sorting.
+pub const LIST_LIMIT: usize = 2000;
+/// Entries read from disk before cutting, so a huge folder cannot stall the explorer.
+const SCAN_LIMIT: usize = 50_000;
+
 pub fn list(root: &Path, relative: &Path) -> Result<Vec<Entry>, String> {
     let path = resolve(root, relative)?;
     let mut entries = Vec::new();
-    for (index, entry) in fs::read_dir(path).map_err(|e| e.to_string())?.enumerate() {
-        if index >= 2000 {
-            return Err("La carpeta supera el límite de 2000 entradas".into());
-        }
+    for entry in fs::read_dir(path)
+        .map_err(|e| e.to_string())?
+        .take(SCAN_LIMIT)
+    {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
-        let label = name.to_string_lossy();
-        if matches!(
-            label.as_ref(),
-            ".git" | "node_modules" | "target" | ".venv" | "__pycache__"
-        ) || label.starts_with(".env")
-        {
-            continue;
-        }
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         if !kind.is_symlink() && (kind.is_dir() || kind.is_file()) {
             entries.push(Entry {
@@ -71,14 +71,12 @@ pub fn list(root: &Path, relative: &Path) -> Result<Vec<Entry>, String> {
             });
         }
     }
-    if entries.len() > 2000 {
-        return Err("La carpeta supera el límite de 2000 entradas".into());
-    }
     entries.sort_by(|a, b| {
         b.directory
             .cmp(&a.directory)
             .then(a.relative.cmp(&b.relative))
     });
+    entries.truncate(LIST_LIMIT);
     Ok(entries)
 }
 
@@ -150,9 +148,14 @@ fn save_with_home(
         }
     }
     fs::create_dir_all(&backup).map_err(|e| e.to_string())?;
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut backup_file = OpenOptions::new();
+    backup_file.write(true).create_new(true);
+    #[cfg(unix)]
+    if is_environment_file(&document.relative) {
+        // Environment files hold secrets: keep their backup readable by the owner only.
+        std::os::unix::fs::OpenOptionsExt::mode(&mut backup_file, 0o600);
+    }
+    backup_file
         .open(backup.join(format!("{stamp}.bak")))
         .and_then(|mut file| file.write_all(current.text.as_bytes()))
         .map_err(|e| e.to_string())?;

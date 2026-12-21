@@ -9,6 +9,10 @@ mod catalog;
 mod connection;
 #[path = "cli_connectors.rs"]
 mod connectors;
+#[cfg(feature = "dev-admin")]
+#[rustfmt::skip]
+#[path = "cli_dev.rs"]
+mod dev;
 #[cfg(feature = "hive")]
 #[path = "cli_hive.rs"]
 mod hive;
@@ -170,6 +174,12 @@ enum Command {
     Jobs {
         #[command(subcommand)]
         command: jobs::JobsCommand,
+    },
+    /// Herramienta de superadmin de quien desarrolla esto, solo en esta PC (errores, arreglos, lecciones y gasto).
+    #[cfg(feature = "dev-admin")]
+    Dev {
+        #[command(subcommand)]
+        command: dev::DevCommand,
     },
     /// Cómo llega esta instalación al mundo: puertos, origen de las versiones y rutas de herramientas.
     Connection {
@@ -579,6 +589,8 @@ pub fn run() -> Result<(), String> {
         Command::Hive(command) => hive::run(command),
         Command::Jobs { command } => jobs::run(command),
         Command::Connection { command } => connection::run(command),
+        #[cfg(feature = "dev-admin")]
+        Command::Dev { command } => dev::run(command),
         Command::Identity { command } => identity::run(command),
         Command::Manager { command } => manager::run_other(command),
         #[cfg(feature = "node")]

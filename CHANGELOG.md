@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.5-dev.5 — instalador MSI experimental
+
+- **Windows:** el MSI usa la parte numérica de la versión que exige Windows Installer y conserva el sufijo `-dev.N` en los metadatos y el marcador de canal.
+- **Actualizaciones:** Studio reconoce los marcadores de instalación del MSI y sigue el canal experimental de `vdev`.
+
+## 0.7.5-dev.4 — actualización desde Studio
+
+- **Actualizaciones por canal:** Studio reconoce si fue instalado como stable o dev. El canal dev consulta el tag permanente que indica `vdev/Cargo.toml`, muestra esa versión en el diálogo y descarga el instalador desde el tag; stable sigue consultando `latest`.
+
+## 0.7.5-dev.3 — versión experimental
+
+- **Paquete de Windows:** la verificación acepta la versión prerelease completa que Rust incrusta en los metadatos del ejecutable.
+
+## 0.7.5-dev.2 — versión experimental
+
+- **Pruebas de instalación:** la expectativa de versión del comando compartido ahora incluye el sufijo prerelease `-dev.1`.
+
+## 0.7.5-dev.1 — canal de desarrollo (no estable)
+
+- **Canales separados:** `main` publica estable (`vX.Y.Z`), `dev` integra cambios y `vdev` publica builds experimentales con tags permanentes `dev-X.Y.Z-dev.N`. Los instaladores y el actualizador consultan la versión declarada por `vdev`; ya no se mueve un tag para encontrar el build más reciente.
+- **Actualizador:** compara los sufijos de prerelease como números (`dev.10` es más nuevo que `dev.9`).
+
 ## 0.7.4 — ChxStudio, fusión visual y marca blanca
 
 - **Git en Studio:** fusiona ramas con una revisión antes del commit y resuelve conflictos de texto comparando ambos lados y editando el resultado.

@@ -27,6 +27,7 @@ pub mod node_link;
 pub mod node_process;
 pub mod opencode_history;
 pub mod process_memory;
+pub mod release_notes;
 pub mod self_update;
 #[cfg(feature = "studio")]
 pub mod slash_commands;
@@ -40,6 +41,7 @@ pub mod system_open;
 pub mod tailscale;
 #[cfg(feature = "terminal")]
 pub mod terminal;
+pub mod update_run;
 #[cfg(feature = "node")]
 pub mod user_service;
 pub mod wake;
