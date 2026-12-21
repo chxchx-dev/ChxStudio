@@ -198,7 +198,7 @@ pub(super) fn branches(state: &Dashboard) -> Element<'_, Message> {
                     },
                     13.0
                 ),
-                column![
+                container(column![
                     text(&branch.name)
                         .size(12)
                         .font(if branch.current {
@@ -215,11 +215,13 @@ pub(super) fn branches(state: &Dashboard) -> Element<'_, Message> {
                     .size(10)
                     .color(design::faint())
                     .wrapping(iced::widget::text::Wrapping::None),
-                ]
-                .width(Fill),
+                ])
+                .width(Fill)
+                .clip(true),
             ]
             .spacing(8)
             .align_y(iced::Center);
+            let mut actions = row![].spacing(6).align_y(iced::Center);
             if branch.current {
                 line = line.push(
                     container(text("ACTUAL").size(9).font(design::UI_BOLD))
@@ -228,19 +230,19 @@ pub(super) fn branches(state: &Dashboard) -> Element<'_, Message> {
                 );
             } else {
                 let target = event(Event::Switch(branch.name.clone(), branch.remote));
-                line = line.push(styles::tip(
+                actions = actions.push(styles::tip(
                     button(text("Cambiar").size(10))
                         .padding([3, 8])
                         .style(styles::secondary)
                         .on_press_maybe(git.busy.is_none().then_some(target)),
                     "Pasar a esta rama",
-                    tooltip::Position::Left,
+                    tooltip::Position::Bottom,
                 ));
                 if let Some(status) = &git.status
                     && !status.detached
                     && !status.initial
                 {
-                    line = line.push(
+                    actions = actions.push(
                         button(text("Fusionar…").size(10))
                             .padding([3, 8])
                             .style(styles::secondary)
@@ -266,7 +268,15 @@ pub(super) fn branches(state: &Dashboard) -> Element<'_, Message> {
                     ));
                 }
             }
-            list = list.push(container(line).padding([3, 4]).clip(true));
+            let mut item = column![line].spacing(4);
+            if !branch.current {
+                // Las acciones van bajo el nombre, alineadas con él (icono 13 + 8 de espacio).
+                item = item.push(container(actions).padding(iced::Padding {
+                    left: 21.0,
+                    ..iced::Padding::ZERO
+                }));
+            }
+            list = list.push(container(item).padding([4, 4]).clip(true));
         }
     }
     styles::vscroll(container(list).padding([0, 10]))
